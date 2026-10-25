@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:panasonic_ir_remote/models/remote_model.dart';
 
 void main() {
-  test('RemoteData correctly looks up IR codes', () {
+  test('RemoteData correctly looks up Panasonic Pronto codes', () {
     final remote = RemoteData(
       id: 'remote_10',
       displayName: 'Panasonic 型号 #10',
@@ -22,5 +22,40 @@ void main() {
     expect(remote.getIrCode(mode: 1, fan: 1, temp: 22), '0000 0073 mock heat 22');
     expect(remote.getIrCode(mode: 2, fan: 0, temp: -1), '0000 0073 mock fan');
     expect(remote.getIrCode(mode: 0, fan: 0, temp: 18), isNull);
+  });
+
+  test('MitsubishiRemoteData correctly parses and retrieves raw signals', () {
+    final mitsubishi = MitsubishiRemoteData(
+      id: 'AC4',
+      displayName: '三菱 Mitsubishi AC4',
+      isDiscrete: false,
+      tempRange: [16, 30],
+      modes: ['C', 'H'],
+      fans: ['1', '2', '3', 'A'],
+      hasSwing: true,
+      commands: {
+        'PowerOn': [38167, '3354, 1664, 416, 1248'],
+        'PowerOff': [38167, '3354, 1664, 416, 416'],
+        '24_S_A_C': [38167, '3354, 1664, 416, 1248, 416, 416'],
+      },
+    );
+
+    final signalOn = mitsubishi.getSignal('PowerOn');
+    expect(signalOn, isNotNull);
+    expect(signalOn!.kind, IrSignalKind.raw);
+    expect(signalOn.frequency, 38167);
+    expect(signalOn.mainframe, '3354, 1664, 416, 1248');
+
+    final signalState = mitsubishi.getSignal('24_S_A_C');
+    expect(signalState, isNotNull);
+    expect(signalState!.frequency, 38167);
+
+    expect(mitsubishi.getSignal('NON_EXISTENT'), isNull);
+  });
+
+  test('AcBrand enum parses brand ids correctly', () {
+    expect(AcBrand.fromId('panasonic'), AcBrand.panasonic);
+    expect(AcBrand.fromId('mitsubishi'), AcBrand.mitsubishi);
+    expect(AcBrand.fromId('unknown'), AcBrand.panasonic);
   });
 }

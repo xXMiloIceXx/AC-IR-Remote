@@ -24,4 +24,22 @@ class IrService {
       throw Exception('IR Transmit Error: ${e.message}');
     }
   }
+
+  /// Transmit raw pulse/space microsecond durations at given carrier frequency (Hz).
+  static Future<bool> transmitRaw({
+    required int frequency,
+    List<int>? pattern,
+    String? mainframe,
+  }) async {
+    try {
+      final bool? result = await _channel.invokeMethod<bool>('transmitRaw', {
+        'frequency': frequency,
+        if (pattern != null) 'pattern': pattern,
+        if (mainframe != null) 'mainframe': mainframe,
+      });
+      return result ?? false;
+    } on PlatformException catch (e) {
+      throw Exception('IR Transmit Error: ${e.message}');
+    }
+  }
 }

@@ -62,6 +62,36 @@ class MainActivity: FlutterActivity() {
                         result.error("TRANSMIT_FAILED", e.message, null)
                     }
                 }
+                "transmitRaw" -> {
+                    val freq = call.argument<Int>("frequency") ?: 38000
+                    if (irManager == null || !irManager.hasIrEmitter()) {
+                        result.error("NO_IR_EMITTER", "Device does not have a Consumer IR emitter", null)
+                        return@setMethodCallHandler
+                    }
+
+                    try {
+                        val pattern: IntArray = when {
+                            call.hasArgument("pattern") && call.argument<List<Int>>("pattern") != null -> {
+                                val list = call.argument<List<Int>>("pattern")!!
+                                IntArray(list.size) { list[it] }
+                            }
+                            call.hasArgument("mainframe") && !call.argument<String>("mainframe").isNullOrBlank() -> {
+                                val mf = call.argument<String>("mainframe")!!
+                                val parts = mf.split(",")
+                                IntArray(parts.size) { parts[it].trim().toInt() }
+                            }
+                            else -> {
+                                result.error("INVALID_ARGS", "Missing pattern or mainframe", null)
+                                return@setMethodCallHandler
+                            }
+                        }
+
+                        irManager.transmit(freq, pattern)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("TRANSMIT_FAILED", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

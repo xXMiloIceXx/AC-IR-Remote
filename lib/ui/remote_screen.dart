@@ -51,23 +51,45 @@ class _RemoteScreenState extends State<RemoteScreen> {
     });
   }
 
-  Future<void> _sendCurrentIr({String? overrideCode, String? actionName}) async {
+  Future<void> _sendCurrentIr({
+    IrSignal? overrideSignal,
+    String? actionName,
+    String? actionKey,
+    bool? powerOverride,
+  }) async {
     HapticFeedback.lightImpact();
     _flashIrIndicator();
 
-    final code = overrideCode ?? repo.getCurrentIrCode();
-    if (code == null || code.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('未找到当前状态对应的红外编码'),
-          duration: Duration(seconds: 1),
-        ),
-      );
+    final signal = overrideSignal ?? repo.getCurrentIrSignal(
+      powerOverride: powerOverride,
+      actionKey: actionKey,
+    );
+
+    if (signal == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('未找到当前状态对应的红外编码'),
+            duration: Duration(seconds: 1),
+          ),
+        );
+      }
       return;
     }
 
     try {
-      await IrService.transmitPronto(code);
+      if (signal.kind == IrSignalKind.pronto) {
+        if (signal.prontoHex == null || signal.prontoHex!.isEmpty) {
+          throw Exception('Pronto Hex 编码为空');
+        }
+        await IrService.transmitPronto(signal.prontoHex!);
+      } else {
+        await IrService.transmitRaw(
+          frequency: signal.frequency,
+          mainframe: signal.mainframe,
+          pattern: signal.pattern,
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -84,18 +106,17 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Future<void> _togglePower() async {
     final newPower = !repo.isPowerOn;
     await repo.setPower(newPower);
-    final remote = repo.currentRemote;
-
-    final code = newPower ? remote?.powerOn : remote?.powerOff;
-    await _sendCurrentIr(overrideCode: code, actionName: newPower ? '开机' : '关机');
+    await _sendCurrentIr(
+      powerOverride: newPower,
+      actionName: newPower ? '开机' : '关机',
+    );
     setState(() {});
   }
 
   Future<void> _changeTemp(int delta) async {
     if (!repo.isPowerOn) return;
 
-    // Only purely fan mode has no compressor temperature control
-    if (repo.currentMode == AcMode.fan) {
+    if (repo.currentMode == AcMode.fan && repo.currentBrand == AcBrand.panasonic) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('送风模式仅吹风，无压缩机温控'),
@@ -106,8 +127,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
     }
 
     final newTemp = repo.currentTemp + delta;
-    final maxTemp = repo.currentRemote?.maxTemp ?? 30;
-    if (newTemp < 16 || newTemp > maxTemp) return;
+    if (newTemp < repo.minTemp || newTemp > repo.maxTemp) return;
 
     await repo.setTemp(newTemp);
     setState(() {});
@@ -116,9 +136,21 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
   Future<void> _cycleMode() async {
     if (!repo.isPowerOn) return;
-    final modes = AcMode.values;
-    final currentIndex = modes.indexOf(repo.currentMode);
-    final nextMode = modes[(currentIndex + 1) % modes.length];
+
+    List<AcMode> availableModes;
+    if (repo.currentBrand == AcBrand.mitsubishi) {
+      final mRemote = repo.currentMitsubishiRemote;
+      if (mRemote != null && !mRemote.modes.contains('H') && mRemote.modes.contains('C')) {
+        availableModes = [AcMode.cool];
+      } else {
+        availableModes = [AcMode.cool, AcMode.heat];
+      }
+    } else {
+      availableModes = AcMode.values;
+    }
+
+    final currentIndex = availableModes.indexOf(repo.currentMode);
+    final nextMode = availableModes[(currentIndex + 1) % availableModes.length];
 
     await repo.setMode(nextMode);
     setState(() {});
@@ -128,29 +160,60 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Future<void> _cycleFan() async {
     if (!repo.isPowerOn) return;
 
-    // Remote 10 supports 4 speeds: Speed 1, 2, 3, Auto
-    final maxFans = repo.currentRemoteId == 'remote_10' ? 4 : (repo.currentRemote?.fanSpeeds ?? 3);
+    final maxFans = repo.availableFanCount;
     final nextFan = (repo.currentFan + 1) % maxFans;
 
     await repo.setFan(nextFan);
     setState(() {});
-    await _sendCurrentIr(actionName: '风速档位 ${_getFanLabel(nextFan)}');
+
+    if (repo.isDiscreteModel) {
+      final sig = repo.getDiscreteFanSignal(nextFan);
+      await _sendCurrentIr(overrideSignal: sig, actionName: '风速档位 ${_getFanLabel(nextFan)}');
+    } else {
+      await _sendCurrentIr(actionName: '风速档位 ${_getFanLabel(nextFan)}');
+    }
   }
 
   Future<void> _cycleSwing() async {
     if (!repo.isPowerOn) return;
-    final swings = AcSwing.values;
-    final currentIndex = swings.indexOf(repo.currentSwing);
-    final nextSwing = swings[(currentIndex + 1) % swings.length];
 
-    await repo.setSwing(nextSwing);
-    setState(() {});
-    await _sendCurrentIr(actionName: '扇叶风向 ${nextSwing.label}');
+    if (!repo.supportsSwing) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('当前型号不支持扫风控制'),
+          duration: Duration(milliseconds: 800),
+        ),
+      );
+      return;
+    }
+
+    if (repo.currentBrand == AcBrand.mitsubishi) {
+      // Toggle between Auto Swing and Fixed
+      final nextSwing = repo.currentSwing == AcSwing.auto ? AcSwing.mid : AcSwing.auto;
+      await repo.setSwing(nextSwing);
+      setState(() {});
+      await _sendCurrentIr(actionName: nextSwing == AcSwing.auto ? '扫风 开启' : '扫风 固定');
+    } else {
+      final swings = AcSwing.values;
+      final currentIndex = swings.indexOf(repo.currentSwing);
+      final nextSwing = swings[(currentIndex + 1) % swings.length];
+      await repo.setSwing(nextSwing);
+      setState(() {});
+      await _sendCurrentIr(actionName: '扇叶风向 ${nextSwing.label}');
+    }
   }
 
   String _getFanLabel(int fan) {
     if (fan == 3) return '自动 Auto';
     return '${fan + 1}档';
+  }
+
+  String _getSwingLabel() {
+    if (!repo.supportsSwing) return '固定';
+    if (repo.currentBrand == AcBrand.mitsubishi) {
+      return repo.currentSwing == AcSwing.auto ? '扫风 开' : '固定 关';
+    }
+    return repo.currentSwing.label;
   }
 
   Future<void> _applyPreset(AcMode mode, int temp, int fan) async {
@@ -184,9 +247,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             SizedBox(height: 12),
-            Text('• 当前深度支持：松下（Panasonic）全系空调（默认型号 #10）。'),
-            Text('• 全功能支持：制冷、制热、除湿（支持调温）、自动、送风。'),
-            Text('• 高级调节：支持 1-3 档与 Auto 自动风速，支持自动摆风与上下风向调节。'),
+            Text('• 支持多品牌：松下 (Panasonic) 10款型号、三菱 (Mitsubishi) 21款型号。'),
+            Text('• 松下深度协议：型号 #10 支持全模式、风向扫风与完整温度控制。'),
+            Text('• 三菱离线数据库：支持 AC1 至 AC21 全系状态与独立指令发射。'),
             Text('• 硬件直驱：直接调用 Android 底层 ConsumerIrManager 原生发射。'),
             SizedBox(height: 12),
             Text(
@@ -220,7 +283,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
-          // Hardware status pill
+          // Hardware status chip
           Padding(
             padding: const EdgeInsets.only(right: 8.0),
             child: Chip(
@@ -251,23 +314,27 @@ class _RemoteScreenState extends State<RemoteScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           child: Column(
             children: [
-              // 1. Model Selector Dropdown Card
+              // 1. Brand Selector (Segmented Tab)
+              _buildBrandSelector(isDark),
+              const SizedBox(height: 12),
+
+              // 2. Model Selector Dropdown Card
               _buildModelSelector(isDark),
               const SizedBox(height: 16),
 
-              // 2. LCD Digital Display
+              // 3. LCD Digital Display
               _buildLcdDisplay(isDark),
               const SizedBox(height: 20),
 
-              // 3. Main Remote Keypad
+              // 4. Main Remote Keypad
               _buildControlPad(isDark),
               const SizedBox(height: 20),
 
-              // 4. Quick Presets
+              // 5. Quick Presets
               _buildQuickPresets(isDark),
               const SizedBox(height: 16),
 
-              // 5. Clean footer
+              // 6. Clean footer
               Text(
                 '纯净开源 · 零广告 · 零隐私收集',
                 style: TextStyle(
@@ -284,7 +351,108 @@ class _RemoteScreenState extends State<RemoteScreen> {
     );
   }
 
+  Widget _buildBrandSelector(bool isDark) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E222A) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(isDark ? 50 : 15),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(4),
+      child: Row(
+        children: AcBrand.values.map((brand) {
+          final isSelected = repo.currentBrand == brand;
+          return Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () async {
+                if (brand != repo.currentBrand) {
+                  await repo.selectBrand(brand);
+                  setState(() {});
+                }
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? (isDark ? const Color(0xFF2E3B52) : const Color(0xFFE8F1FC))
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  border: isSelected
+                      ? Border.all(
+                          color: isDark ? const Color(0xFF4A7BD0) : const Color(0xFF3B82F6),
+                          width: 1.5,
+                        )
+                      : null,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      brand.icon,
+                      size: 18,
+                      color: isSelected
+                          ? (isDark ? Colors.blueAccent : Colors.blue[700])
+                          : (isDark ? Colors.white54 : Colors.black54),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      brand.label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                        color: isSelected
+                            ? (isDark ? Colors.white : Colors.blue[900])
+                            : (isDark ? Colors.white70 : Colors.black87),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _buildModelSelector(bool isDark) {
+    final isPanasonic = repo.currentBrand == AcBrand.panasonic;
+    final items = isPanasonic
+        ? repo.panasonicRemotes.keys.map((id) {
+            final isTen = id == 'remote_10';
+            final r = repo.panasonicRemotes[id];
+            return DropdownMenuItem<String>(
+              value: id,
+              child: Text(
+                '${r?.displayName ?? id}${isTen ? ' ★ (完整支持)' : ''}',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isTen ? FontWeight.bold : FontWeight.normal,
+                  color: isTen ? Colors.blueAccent : null,
+                ),
+              ),
+            );
+          }).toList()
+        : repo.mitsubishiRemotes.keys.map((id) {
+            final r = repo.mitsubishiRemotes[id];
+            final isDisc = r?.isDiscrete ?? false;
+            return DropdownMenuItem<String>(
+              value: id,
+              child: Text(
+                '${r?.displayName ?? id}${isDisc ? ' (独立键模式)' : ''}',
+                style: const TextStyle(fontSize: 13),
+              ),
+            );
+          }).toList();
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       decoration: BoxDecoration(
@@ -312,21 +480,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 value: repo.currentRemoteId,
                 isExpanded: true,
                 icon: const Icon(Icons.arrow_drop_down_rounded),
-                items: repo.remotes.keys.map((id) {
-                  final isTen = id == 'remote_10';
-                  final r = repo.remotes[id];
-                  return DropdownMenuItem<String>(
-                    value: id,
-                    child: Text(
-                      '${r?.displayName ?? id}${isTen ? ' ★ (完整支持)' : ''}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: isTen ? FontWeight.bold : FontWeight.normal,
-                        color: isTen ? Colors.blueAccent : null,
-                      ),
-                    ),
-                  );
-                }).toList(),
+                items: items,
                 onChanged: (newId) {
                   if (newId != null) {
                     setState(() {
@@ -345,8 +499,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Widget _buildLcdDisplay(bool isDark) {
     final isPowerOn = repo.isPowerOn;
     final mode = repo.currentMode;
-    // Only pure fan mode doesn't have temperature setting
-    final isTempDisabled = mode == AcMode.fan;
+    final isTempDisabled = mode == AcMode.fan && repo.currentBrand == AcBrand.panasonic;
 
     return Container(
       width: double.infinity,
@@ -374,7 +527,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
       ),
       child: Column(
         children: [
-          // Top row: Power state & IR Pulse indicator
+          // Top row: Brand & Power state & IR Pulse indicator
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -509,7 +662,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
               // Swing item
               _buildLcdBadge(
                 icon: Icons.swap_vert_rounded,
-                label: isPowerOn ? repo.currentSwing.label : '关机',
+                label: isPowerOn ? _getSwingLabel() : '关机',
                 isDark: isDark,
               ),
             ],
@@ -674,7 +827,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
               _buildCircularButton(
                 icon: Icons.swap_vert_rounded,
                 label: '扇叶风向',
-                color: Colors.cyanAccent,
+                color: repo.supportsSwing ? Colors.cyanAccent : Colors.grey,
                 isDark: isDark,
                 onTap: _cycleSwing,
               ),
@@ -727,6 +880,10 @@ class _RemoteScreenState extends State<RemoteScreen> {
   }
 
   Widget _buildQuickPresets(bool isDark) {
+    final isPanasonic = repo.currentBrand == AcBrand.panasonic;
+    final mRemote = repo.currentMitsubishiRemote;
+    final supportsHeat = isPanasonic || (mRemote != null && mRemote.modes.contains('H'));
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -756,16 +913,18 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 label: const Text('24°C 清爽制冷'),
                 onPressed: () => _applyPreset(AcMode.cool, 24, 2),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.wb_sunny, size: 14, color: Colors.orangeAccent),
-                label: const Text('22°C 暖房制热'),
-                onPressed: () => _applyPreset(AcMode.heat, 22, 1),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.water_drop, size: 14, color: Colors.teal),
-                label: const Text('25°C 舒爽除湿'),
-                onPressed: () => _applyPreset(AcMode.dry, 25, 3),
-              ),
+              if (supportsHeat)
+                ActionChip(
+                  avatar: const Icon(Icons.wb_sunny, size: 14, color: Colors.orangeAccent),
+                  label: const Text('22°C 暖房制热'),
+                  onPressed: () => _applyPreset(AcMode.heat, 22, 1),
+                ),
+              if (isPanasonic)
+                ActionChip(
+                  avatar: const Icon(Icons.water_drop, size: 14, color: Colors.teal),
+                  label: const Text('25°C 舒爽除湿'),
+                  onPressed: () => _applyPreset(AcMode.dry, 25, 3),
+                ),
             ],
           ),
         ],

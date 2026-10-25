@@ -60,6 +60,7 @@ flutter:
 
   assets:
     - assets/all_remotes.json
+    - assets/mitsubishi_remotes.json
 
   # To add assets to your application, add an assets section, like this:
   # assets:
