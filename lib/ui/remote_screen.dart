@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/remote_model.dart';
 import '../services/ir_service.dart';
+import '../services/panasonic_protocol.dart';
 import '../services/remote_repository.dart';
 
 class RemoteScreen extends StatefulWidget {
@@ -92,11 +93,13 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
   Future<void> _changeTemp(int delta) async {
     if (!repo.isPowerOn) return;
-    if (repo.currentMode == AcMode.fan || repo.currentMode == AcMode.dry) {
+
+    // Only purely fan mode has no compressor temperature control
+    if (repo.currentMode == AcMode.fan) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${repo.currentMode.labelZh}模式下温度固定，无需调节'),
-          duration: const Duration(milliseconds: 800),
+        const SnackBar(
+          content: Text('送风模式仅吹风，无压缩机温控'),
+          duration: Duration(milliseconds: 800),
         ),
       );
       return;
@@ -113,10 +116,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
   Future<void> _cycleMode() async {
     if (!repo.isPowerOn) return;
-    final modes = repo.currentRemote?.hasMode4 == true
-        ? AcMode.values
-        : [AcMode.cool, AcMode.heat, AcMode.fan];
-
+    final modes = AcMode.values;
     final currentIndex = modes.indexOf(repo.currentMode);
     final nextMode = modes[(currentIndex + 1) % modes.length];
 
@@ -127,12 +127,30 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
   Future<void> _cycleFan() async {
     if (!repo.isPowerOn) return;
-    final maxFans = repo.currentRemote?.fanSpeeds ?? 3;
+
+    // Remote 10 supports 4 speeds: Speed 1, 2, 3, Auto
+    final maxFans = repo.currentRemoteId == 'remote_10' ? 4 : (repo.currentRemote?.fanSpeeds ?? 3);
     final nextFan = (repo.currentFan + 1) % maxFans;
 
     await repo.setFan(nextFan);
     setState(() {});
-    await _sendCurrentIr(actionName: '风速档位 ${nextFan + 1}');
+    await _sendCurrentIr(actionName: '风速档位 ${_getFanLabel(nextFan)}');
+  }
+
+  Future<void> _cycleSwing() async {
+    if (!repo.isPowerOn) return;
+    final swings = AcSwing.values;
+    final currentIndex = swings.indexOf(repo.currentSwing);
+    final nextSwing = swings[(currentIndex + 1) % swings.length];
+
+    await repo.setSwing(nextSwing);
+    setState(() {});
+    await _sendCurrentIr(actionName: '扇叶风向 ${nextSwing.label}');
+  }
+
+  String _getFanLabel(int fan) {
+    if (fan == 3) return '自动 Auto';
+    return '${fan + 1}档';
   }
 
   Future<void> _applyPreset(AcMode mode, int temp, int fan) async {
@@ -166,9 +184,10 @@ class _RemoteScreenState extends State<RemoteScreen> {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             SizedBox(height: 12),
-            Text('• 当前已完整支持：松下（Panasonic）全系空调（默认型号 #10）。'),
-            Text('• 扩展架构：通用协议引擎，后续将持续加入三菱（Mitsubishi）、大金（Daikin）等品牌离线码库。'),
-            Text('• 硬件驱动：直接调用 Android 原生 ConsumerIrManager 红外发射。'),
+            Text('• 当前深度支持：松下（Panasonic）全系空调（默认型号 #10）。'),
+            Text('• 全功能支持：制冷、制热、除湿（支持调温）、自动、送风。'),
+            Text('• 高级调节：支持 1-3 档与 Auto 自动风速，支持自动摆风与上下风向调节。'),
+            Text('• 硬件直驱：直接调用 Android 底层 ConsumerIrManager 原生发射。'),
             SizedBox(height: 12),
             Text(
               '开源协议：MIT\n支持机型：小米、红米、Realme、OPPO、Vivo 等自带红外发射孔的 Android 手机。',
@@ -238,15 +257,15 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
               // 2. LCD Digital Display
               _buildLcdDisplay(isDark),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
               // 3. Main Remote Keypad
               _buildControlPad(isDark),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
               // 4. Quick Presets
               _buildQuickPresets(isDark),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
 
               // 5. Clean footer
               Text(
@@ -299,7 +318,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
                   return DropdownMenuItem<String>(
                     value: id,
                     child: Text(
-                      '${r?.displayName ?? id}${isTen ? ' ★ (推荐)' : ''}',
+                      '${r?.displayName ?? id}${isTen ? ' ★ (完整支持)' : ''}',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: isTen ? FontWeight.bold : FontWeight.normal,
@@ -326,7 +345,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Widget _buildLcdDisplay(bool isDark) {
     final isPowerOn = repo.isPowerOn;
     final mode = repo.currentMode;
-    final isTempDisabled = mode == AcMode.fan || mode == AcMode.dry;
+    // Only pure fan mode doesn't have temperature setting
+    final isTempDisabled = mode == AcMode.fan;
 
     return Container(
       width: double.infinity,
@@ -468,7 +488,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
           const SizedBox(height: 12),
 
-          // Bottom indicators: Mode & Fan Level
+          // Bottom indicators: Mode, Fan Level, Swing
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
@@ -482,7 +502,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
               // Fan level item
               _buildLcdBadge(
                 icon: Icons.air_rounded,
-                label: isPowerOn ? '风速 ${repo.currentFan + 1}档' : '关机',
+                label: isPowerOn ? _getFanLabel(repo.currentFan) : '关机',
+                isDark: isDark,
+              ),
+
+              // Swing item
+              _buildLcdBadge(
+                icon: Icons.swap_vert_rounded,
+                label: isPowerOn ? repo.currentSwing.label : '关机',
                 isDark: isDark,
               ),
             ],
@@ -498,7 +525,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
     required bool isDark,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: isDark ? Colors.white.withAlpha(15) : Colors.black.withAlpha(10),
         borderRadius: BorderRadius.circular(12),
@@ -506,12 +533,12 @@ class _RemoteScreenState extends State<RemoteScreen> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: isDark ? Colors.tealAccent : Colors.teal[800]),
-          const SizedBox(width: 6),
+          Icon(icon, size: 15, color: isDark ? Colors.tealAccent : Colors.teal[800]),
+          const SizedBox(width: 4),
           Text(
             label,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: FontWeight.w600,
               color: isDark ? Colors.white70 : const Color(0xFF234B36),
             ),
@@ -531,12 +558,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
         return Icons.cyclone_rounded;
       case AcMode.dry:
         return Icons.water_drop_rounded;
+      case AcMode.auto:
+        return Icons.hdr_auto_rounded;
     }
   }
 
   Widget _buildControlPad(bool isDark) {
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1E222A) : Colors.white,
         borderRadius: BorderRadius.circular(30),
@@ -556,8 +585,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
               onTap: _togglePower,
               borderRadius: BorderRadius.circular(40),
               child: Container(
-                width: 76,
-                height: 76,
+                width: 72,
+                height: 72,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: LinearGradient(
@@ -573,17 +602,17 @@ class _RemoteScreenState extends State<RemoteScreen> {
                     ),
                   ],
                 ),
-                child: Icon(
+                child: const Icon(
                   Icons.power_settings_new_rounded,
                   color: Colors.white,
-                  size: 38,
+                  size: 36,
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            repo.isPowerOn ? '电源 (开机中)' : '电源 (已关机)',
+            repo.isPowerOn ? '电源 (运行中)' : '电源 (待机中)',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -591,7 +620,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
             ),
           ),
 
-          const SizedBox(height: 28),
+          const SizedBox(height: 22),
 
           // Row 2: Temp + and -
           Row(
@@ -617,9 +646,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
             ],
           ),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
 
-          // Row 3: Mode and Fan
+          // Row 3: Mode, Fan, Swing (3 Control Keys)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
@@ -639,6 +668,15 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 color: Colors.tealAccent,
                 isDark: isDark,
                 onTap: _cycleFan,
+              ),
+
+              // Swing Button (扇叶摆风)
+              _buildCircularButton(
+                icon: Icons.swap_vert_rounded,
+                label: '扇叶风向',
+                color: Colors.cyanAccent,
+                isDark: isDark,
+                onTap: _cycleSwing,
               ),
             ],
           ),
@@ -662,8 +700,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
             onTap: onTap,
             borderRadius: BorderRadius.circular(32),
             child: Container(
-              width: 64,
-              height: 64,
+              width: 58,
+              height: 58,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: isDark ? const Color(0xFF282E3A) : const Color(0xFFEDF1F7),
@@ -671,7 +709,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
                   color: isDark ? Colors.white12 : Colors.black12,
                 ),
               ),
-              child: Icon(icon, color: color, size: 30),
+              child: Icon(icon, color: color, size: 26),
             ),
           ),
         ),
@@ -679,7 +717,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
         Text(
           label,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: FontWeight.w500,
             color: isDark ? Colors.white70 : Colors.black87,
           ),
@@ -725,8 +763,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
               ),
               ActionChip(
                 avatar: const Icon(Icons.water_drop, size: 14, color: Colors.teal),
-                label: const Text('除湿模式'),
-                onPressed: () => _applyPreset(AcMode.dry, -1, 0),
+                label: const Text('25°C 舒爽除湿'),
+                onPressed: () => _applyPreset(AcMode.dry, 25, 3),
               ),
             ],
           ),

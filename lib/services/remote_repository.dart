@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/remote_model.dart';
+import 'panasonic_protocol.dart';
 
 class RemoteRepository {
   static const String _prefSelectedRemote = 'selected_remote_id';
@@ -9,14 +10,16 @@ class RemoteRepository {
   static const String _prefMode = 'ac_mode';
   static const String _prefFan = 'ac_fan';
   static const String _prefTemp = 'ac_temp';
+  static const String _prefSwing = 'ac_swing';
 
   final Map<String, RemoteData> _remotes = {};
   String _currentRemoteId = 'remote_10';
 
   bool _isPowerOn = true;
   AcMode _currentMode = AcMode.cool;
-  int _currentFan = 0;
+  int _currentFan = 0; // 0: 1档, 1: 2档, 2: 3档, 3: Auto
   int _currentTemp = 24;
+  AcSwing _currentSwing = AcSwing.auto;
 
   Map<String, RemoteData> get remotes => _remotes;
   String get currentRemoteId => _currentRemoteId;
@@ -26,6 +29,7 @@ class RemoteRepository {
   AcMode get currentMode => _currentMode;
   int get currentFan => _currentFan;
   int get currentTemp => _currentTemp;
+  AcSwing get currentSwing => _currentSwing;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -34,6 +38,8 @@ class RemoteRepository {
     _currentMode = AcMode.fromId(prefs.getInt(_prefMode) ?? 0);
     _currentFan = prefs.getInt(_prefFan) ?? 0;
     _currentTemp = prefs.getInt(_prefTemp) ?? 24;
+    final swingIdx = prefs.getInt(_prefSwing) ?? 0;
+    _currentSwing = AcSwing.values[swingIdx.clamp(0, AcSwing.values.length - 1)];
 
     try {
       final jsonStr = await rootBundle.loadString('assets/all_remotes.json');
@@ -45,7 +51,7 @@ class RemoteRepository {
         }
       });
     } catch (e) {
-      // Fallback if needed
+      // Fallback
     }
 
     if (!_remotes.containsKey(_currentRemoteId)) {
@@ -85,8 +91,29 @@ class RemoteRepository {
     await prefs.setInt(_prefTemp, _currentTemp);
   }
 
+  Future<void> setSwing(AcSwing swing) async {
+    _currentSwing = swing;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefSwing, AcSwing.values.indexOf(swing));
+  }
+
   /// Get IR Pronto Hex string for current state
   String? getCurrentIrCode() {
+    // 1. For Remote 10: Use dynamic protocol generator for FULL capabilities:
+    // - Full temperature control in Dry and Auto modes
+    // - Full 4 fan speeds (Speed 1, Speed 2, Speed 3, and Auto Fan)
+    // - Full Louver / Swing (自动扫风, 上, 中, 下)
+    if (_currentRemoteId == 'remote_10') {
+      return PanasonicProtocol.buildProntoHex(
+        power: _isPowerOn,
+        modeId: _currentMode.id,
+        temp: _currentTemp,
+        fanIndex: _currentFan,
+        swing: _currentSwing,
+      );
+    }
+
+    // 2. Fallback for other remotes: use pre-stored table
     final remote = currentRemote;
     if (remote == null) return null;
 
@@ -98,16 +125,11 @@ class RemoteRepository {
     int fanVal = _currentFan;
     int tempVal = _currentTemp;
 
-    // According to original app logic:
-    // Fan mode (2) and Dry mode (3) have temp = -1
     if (modeVal == AcMode.fan.id || modeVal == AcMode.dry.id) {
       tempVal = -1;
     }
 
-    // Try exact lookup
     String? code = remote.getIrCode(mode: modeVal, fan: fanVal, temp: tempVal);
-
-    // If fan speed is not available in that mode, try fan = -1 or fan = 0
     code ??= remote.getIrCode(mode: modeVal, fan: -1, temp: tempVal) ??
           remote.getIrCode(mode: modeVal, fan: 0, temp: tempVal);
 

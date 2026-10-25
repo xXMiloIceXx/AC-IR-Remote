@@ -1,8 +1,9 @@
 enum AcMode {
   cool(0, '制冷', 'Cool'),
   heat(1, '制热', 'Heat'),
-  fan(2, '送风', 'Fan'),
-  dry(3, '除湿', 'Dry');
+  dry(3, '除湿', 'Dry'),
+  auto(4, '自动', 'Auto'),
+  fan(2, '送风', 'Fan');
 
   final int id;
   final String labelZh;
