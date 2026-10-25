@@ -58,4 +58,34 @@ void main() {
     expect(AcBrand.fromId('mitsubishi'), AcBrand.mitsubishi);
     expect(AcBrand.fromId('unknown'), AcBrand.panasonic);
   });
+
+  test('AcDeviceState maintains independent state per air conditioner', () {
+    final panasonicState = AcDeviceState(
+      isPowerOn: true,
+      mode: AcMode.cool,
+      fan: 1,
+      temp: 24,
+      swing: AcSwing.auto,
+      customRoom: '客厅',
+    );
+
+    final mitsubishiState = AcDeviceState(
+      isPowerOn: false,
+      mode: AcMode.heat,
+      fan: 0,
+      temp: 26,
+      swing: AcSwing.mid,
+      customRoom: '主卧',
+    );
+
+    expect(panasonicState.isPowerOn, isTrue);
+    expect(mitsubishiState.isPowerOn, isFalse);
+    expect(panasonicState.temp, 24);
+    expect(mitsubishiState.temp, 26);
+
+    // Modifying panasonic does not mutate mitsubishi
+    panasonicState.temp = 22;
+    expect(panasonicState.temp, 22);
+    expect(mitsubishiState.temp, 26);
+  });
 }

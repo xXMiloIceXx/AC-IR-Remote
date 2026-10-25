@@ -1,13 +1,4 @@
-enum AcSwing {
-  auto('自动摆风', 0xF),
-  up('上风向', 0x1),
-  mid('居中风向', 0x3),
-  down('下风向', 0x5);
-
-  final String label;
-  final int value;
-  const AcSwing(this.label, this.value);
-}
+import '../models/remote_model.dart';
 
 class PanasonicProtocol {
   /// Generate 19-byte Panasonic AC Pronto Hex code dynamically

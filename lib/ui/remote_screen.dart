@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/remote_model.dart';
 import '../services/ir_service.dart';
-import '../services/panasonic_protocol.dart';
 import '../services/remote_repository.dart';
 
 class RemoteScreen extends StatefulWidget {
@@ -227,6 +226,115 @@ class _RemoteScreenState extends State<RemoteScreen> {
     await _sendCurrentIr(actionName: '快捷场景设定');
   }
 
+  void _switchBrand(AcBrand brand) async {
+    if (brand == repo.currentBrand) return;
+
+    HapticFeedback.mediumImpact();
+    await repo.selectBrand(brand);
+    setState(() {});
+
+    final state = repo.currentState;
+    final statusText = state.isPowerOn
+        ? '已开机 · ${state.temp}°C · ${state.mode.labelZh}'
+        : '待机关机中';
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              Icon(brand.icon, color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '已切换至：${brand.label}（${repo.currentRoom}）\n状态：$statusText',
+                  style: const TextStyle(fontSize: 13, height: 1.3),
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: brand.brandColor.withAlpha(220),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+    }
+  }
+
+  void _showRoomEditDialog() {
+    final controller = TextEditingController(text: repo.currentRoom);
+    final quickRooms = ['客厅', '主卧', '次卧', '书房', '儿童房', '办公室'];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.edit_location_alt_rounded, color: repo.currentBrand.brandColor),
+            const SizedBox(width: 8),
+            Text('设置【${repo.currentBrand.label}】位置'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '为本台空调自定义房间名称，方便直观辨认：',
+              style: TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              maxLength: 12,
+              decoration: const InputDecoration(
+                labelText: '房间/空调别名',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text('常用标签：', style: TextStyle(fontSize: 12, color: Colors.grey)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: quickRooms.map((room) {
+                return ActionChip(
+                  label: Text(room, style: const TextStyle(fontSize: 12)),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () {
+                    controller.text = room;
+                  },
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final newName = controller.text.trim();
+              if (newName.isNotEmpty) {
+                await repo.setRoomName(newName);
+                setState(() {});
+              }
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showInfoDialog() {
     showDialog(
       context: context,
@@ -247,6 +355,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             SizedBox(height: 12),
+            Text('• 独立空调状态管理：松下与三菱遥控器状态完全独立记忆，互不干扰。'),
+            Text('• 直观状态辨识：顶部品牌卡片与 LCD 屏均实时显示各台空调的开/关状态与温度。'),
             Text('• 支持多品牌：松下 (Panasonic) 10款型号、三菱 (Mitsubishi) 21款型号。'),
             Text('• 松下深度协议：型号 #10 支持全模式、风向扫风与完整温度控制。'),
             Text('• 三菱离线数据库：支持 AC1 至 AC21 全系状态与独立指令发射。'),
@@ -311,18 +421,18 @@ class _RemoteScreenState extends State<RemoteScreen> {
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
           child: Column(
             children: [
-              // 1. Brand Selector (Segmented Tab)
+              // 1. Dual-Remote Brand Selector with live status cards
               _buildBrandSelector(isDark),
               const SizedBox(height: 12),
 
-              // 2. Model Selector Dropdown Card
+              // 2. Active Model Dropdown Card
               _buildModelSelector(isDark),
               const SizedBox(height: 16),
 
-              // 3. LCD Digital Display
+              // 3. LCD Digital Display (with Active Remote Banner)
               _buildLcdDisplay(isDark),
               const SizedBox(height: 20),
 
@@ -351,75 +461,145 @@ class _RemoteScreenState extends State<RemoteScreen> {
     );
   }
 
+  /// Two prominent remote cards showing brand, room alias, and current running status
   Widget _buildBrandSelector(bool isDark) {
-    return Container(
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E222A) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(isDark ? 50 : 15),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(4),
-      child: Row(
-        children: AcBrand.values.map((brand) {
-          final isSelected = repo.currentBrand == brand;
-          return Expanded(
+    return Row(
+      children: AcBrand.values.map((brand) {
+        final isSelected = repo.currentBrand == brand;
+        final state = repo.getStateFor(brand);
+        final isBrandOn = state.isPowerOn;
+        final roomName = state.customRoom.isNotEmpty ? state.customRoom : brand.defaultRoomName;
+
+        return Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4.0),
             child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () async {
-                if (brand != repo.currentBrand) {
-                  await repo.selectBrand(brand);
-                  setState(() {});
-                }
-              },
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => _switchBrand(brand),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeInOut,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
                   color: isSelected
-                      ? (isDark ? const Color(0xFF2E3B52) : const Color(0xFFE8F1FC))
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                  border: isSelected
-                      ? Border.all(
-                          color: isDark ? const Color(0xFF4A7BD0) : const Color(0xFF3B82F6),
-                          width: 1.5,
-                        )
+                      ? (isDark ? const Color(0xFF222938) : Colors.white)
+                      : (isDark ? const Color(0xFF181B22) : const Color(0xFFE8ECF2)),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isSelected
+                        ? brand.brandColor
+                        : (isDark ? Colors.white12 : Colors.black12),
+                    width: isSelected ? 2.0 : 1.0,
+                  ),
+                  boxShadow: isSelected
+                      ? [
+                          BoxShadow(
+                            color: brand.brandColor.withAlpha(isDark ? 80 : 40),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ]
                       : null,
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      brand.icon,
-                      size: 18,
-                      color: isSelected
-                          ? (isDark ? Colors.blueAccent : Colors.blue[700])
-                          : (isDark ? Colors.white54 : Colors.black54),
+                    // Top row: Brand Icon & Name
+                    Row(
+                      children: [
+                        Icon(
+                          brand.icon,
+                          size: 16,
+                          color: isSelected ? brand.brandColor : (isDark ? Colors.white54 : Colors.black54),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            brand.label.split(' ')[0], // 松下 or 三菱
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                              color: isSelected
+                                  ? (isDark ? Colors.white : Colors.black87)
+                                  : (isDark ? Colors.white60 : Colors.black54),
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (isSelected)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: brand.brandColor.withAlpha(40),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '当前控制',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: brand.brandColor,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(height: 4),
+
+                    // Room alias
                     Text(
-                      brand.label,
+                      roomName,
                       style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                        color: isSelected
-                            ? (isDark ? Colors.white : Colors.blue[900])
-                            : (isDark ? Colors.white70 : Colors.black87),
+                        fontSize: 11,
+                        color: isDark ? Colors.white38 : Colors.black45,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    // Live Status Pill on the tab
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: isBrandOn
+                            ? (isDark ? Colors.green.withAlpha(45) : Colors.green.withAlpha(30))
+                            : (isDark ? Colors.white.withAlpha(12) : Colors.black.withAlpha(10)),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isBrandOn ? Colors.greenAccent : Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            isBrandOn ? '开机 · ${state.temp}°C' : '关机待机',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isBrandOn
+                                  ? (isDark ? Colors.greenAccent : Colors.green[800])
+                                  : (isDark ? Colors.white38 : Colors.black45),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-          );
-        }).toList(),
-      ),
+          ),
+        );
+      }).toList(),
     );
   }
 
@@ -468,7 +648,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.settings_remote_rounded, size: 20, color: Colors.blueAccent),
+          Icon(Icons.settings_remote_rounded, size: 20, color: repo.currentBrand.brandColor),
           const SizedBox(width: 10),
           const Text(
             '遥控型号：',
@@ -500,23 +680,37 @@ class _RemoteScreenState extends State<RemoteScreen> {
     final isPowerOn = repo.isPowerOn;
     final mode = repo.currentMode;
     final isTempDisabled = mode == AcMode.fan && repo.currentBrand == AcBrand.panasonic;
+    final brand = repo.currentBrand;
+    final isPanasonic = brand == AcBrand.panasonic;
+
+    // Subtle distinct LCD palettes per brand
+    final gradientColors = isDark
+        ? (isPanasonic
+            ? [const Color(0xFF182230), const Color(0xFF101722)]
+            : [const Color(0xFF241C22), const Color(0xFF181216)])
+        : (isPanasonic
+            ? [const Color(0xFFE5F1EB), const Color(0xFFD6E7DE)]
+            : [const Color(0xFFECEFF5), const Color(0xFFDDE3EC)]);
+
+    final borderColor = isDark
+        ? (isPanasonic ? const Color(0xFF2C394A) : const Color(0xFF4A2A35))
+        : (isPanasonic ? const Color(0xFFC4DCD0) : const Color(0xFFD0D7E5));
+
+    final digitColor = isDark
+        ? (isPanasonic ? const Color(0xFFC8E6C9) : const Color(0xFFECEFF4))
+        : (isPanasonic ? const Color(0xFF1B3B2B) : const Color(0xFF1F2937));
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: isDark
-              ? [const Color(0xFF1C242F), const Color(0xFF131921)]
-              : [const Color(0xFFE5F1EB), const Color(0xFFD6E7DE)],
+          colors: gradientColors,
         ),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: isDark ? const Color(0xFF2C394A) : const Color(0xFFC4DCD0),
-          width: 2,
-        ),
+        border: Border.all(color: borderColor, width: 2),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(isDark ? 80 : 20),
@@ -527,121 +721,180 @@ class _RemoteScreenState extends State<RemoteScreen> {
       ),
       child: Column(
         children: [
-          // Top row: Brand & Power state & IR Pulse indicator
+          // Row 1: Active Brand & Room Tag (Clickable to edit) + Power Status + IR Indicator
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Power badge
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: isPowerOn
-                      ? Colors.green.withAlpha(isDark ? 60 : 40)
-                      : Colors.grey.withAlpha(isDark ? 60 : 40),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: isPowerOn ? Colors.greenAccent : Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isPowerOn ? '运行中 ON' : '待机关机 OFF',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: isPowerOn
-                            ? (isDark ? Colors.greenAccent : Colors.green[800])
-                            : Colors.grey,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Transmit pulse LED
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _isTransmitting
-                      ? Colors.redAccent
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.sensors_rounded,
-                      size: 16,
-                      color: _isTransmitting
-                          ? Colors.white
-                          : (isDark ? Colors.white24 : Colors.black26),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'IR',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: _isTransmitting
-                            ? Colors.white
-                            : (isDark ? Colors.white24 : Colors.black26),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 14),
-
-          // Middle: Temperature and Unit
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                !isPowerOn
-                    ? '--'
-                    : isTempDisabled
-                        ? '--'
-                        : '${repo.currentTemp}',
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 72,
-                  fontWeight: FontWeight.w900,
-                  color: isDark ? const Color(0xFFC8E6C9) : const Color(0xFF1B3B2B),
-                  letterSpacing: -2,
-                ),
-              ),
-              if (isPowerOn && !isTempDisabled)
-                Padding(
-                  padding: const EdgeInsets.only(top: 14.0, left: 4.0),
-                  child: Text(
-                    '°C',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? const Color(0xFFA5D6A7) : const Color(0xFF2E5A44),
+              // Active Aircon Badge
+              InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: _showRoomEditDialog,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: brand.brandColor.withAlpha(isDark ? 50 : 25),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: brand.brandColor.withAlpha(80),
+                      width: 1,
                     ),
                   ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(brand.icon, size: 14, color: brand.brandColor),
+                      const SizedBox(width: 5),
+                      Text(
+                        '${brand.label.split(' ')[0]} · ${repo.currentRoom}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.white : brand.brandColor,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.edit_rounded,
+                        size: 11,
+                        color: isDark ? Colors.white38 : brand.brandColor.withAlpha(120),
+                      ),
+                    ],
+                  ),
                 ),
+              ),
+
+              // Right side: Power State & Transmit LED
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Power badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isPowerOn
+                          ? Colors.green.withAlpha(isDark ? 60 : 35)
+                          : Colors.grey.withAlpha(isDark ? 60 : 35),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: isPowerOn ? Colors.greenAccent : Colors.grey,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          isPowerOn ? '运行中 ON' : '待关机 OFF',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: isPowerOn
+                                ? (isDark ? Colors.greenAccent : Colors.green[800])
+                                : Colors.grey,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+
+                  // Transmit pulse LED
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: _isTransmitting ? Colors.redAccent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.sensors_rounded,
+                          size: 15,
+                          color: _isTransmitting
+                              ? Colors.white
+                              : (isDark ? Colors.white24 : Colors.black26),
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          'IR',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: _isTransmitting
+                                ? Colors.white
+                                : (isDark ? Colors.white24 : Colors.black26),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
 
           const SizedBox(height: 12),
 
-          // Bottom indicators: Mode, Fan Level, Swing
+          // Row 2: Large Temperature Digits
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: Column(
+              key: ValueKey('${brand.id}_${isPowerOn}_${repo.currentTemp}'),
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      !isPowerOn
+                          ? '--'
+                          : isTempDisabled
+                              ? '--'
+                              : '${repo.currentTemp}',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 68,
+                        fontWeight: FontWeight.w900,
+                        color: digitColor,
+                        letterSpacing: -2,
+                      ),
+                    ),
+                    if (isPowerOn && !isTempDisabled)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12.0, left: 4.0),
+                        child: Text(
+                          '°C',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? const Color(0xFFA5D6A7) : const Color(0xFF2E5A44),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                if (!isPowerOn)
+                  Text(
+                    '当前空调已关机 · 点击下方电源键开启',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDark ? Colors.white38 : Colors.black38,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Row 3: Mode, Fan Level, Swing Indicators
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
@@ -765,7 +1018,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            repo.isPowerOn ? '电源 (运行中)' : '电源 (待机中)',
+            repo.isPowerOn
+                ? '【${repo.currentBrand.label.split(' ')[0]}】运行中 · 点击关机'
+                : '【${repo.currentBrand.label.split(' ')[0]}】待机中 · 点击开机',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -894,9 +1149,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            '常用一键直达',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+          Text(
+            '【${repo.currentBrand.label.split(' ')[0]}】常用一键直达',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
           ),
           const SizedBox(height: 10),
           Wrap(

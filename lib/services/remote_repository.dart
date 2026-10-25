@@ -8,11 +8,6 @@ class RemoteRepository {
   static const String _prefSelectedBrand = 'selected_brand_id';
   static const String _prefSelectedPanasonic = 'selected_panasonic_id';
   static const String _prefSelectedMitsubishi = 'selected_mitsubishi_id';
-  static const String _prefPower = 'ac_power_state';
-  static const String _prefMode = 'ac_mode';
-  static const String _prefFan = 'ac_fan';
-  static const String _prefTemp = 'ac_temp';
-  static const String _prefSwing = 'ac_swing';
 
   AcBrand _currentBrand = AcBrand.panasonic;
   final Map<String, RemoteData> _panasonicRemotes = {};
@@ -21,11 +16,25 @@ class RemoteRepository {
   String _currentPanasonicId = 'remote_10';
   String _currentMitsubishiId = 'AC1';
 
-  bool _isPowerOn = true;
-  AcMode _currentMode = AcMode.cool;
-  int _currentFan = 0; // 0: 1档, 1: 2档, 2: 3档, 3: Auto
-  int _currentTemp = 24;
-  AcSwing _currentSwing = AcSwing.auto;
+  // Independent device states for each brand
+  final Map<AcBrand, AcDeviceState> _deviceStates = {
+    AcBrand.panasonic: AcDeviceState(
+      isPowerOn: true,
+      mode: AcMode.cool,
+      fan: 0,
+      temp: 24,
+      swing: AcSwing.auto,
+      customRoom: '客厅',
+    ),
+    AcBrand.mitsubishi: AcDeviceState(
+      isPowerOn: false,
+      mode: AcMode.cool,
+      fan: 0,
+      temp: 26,
+      swing: AcSwing.auto,
+      customRoom: '主卧',
+    ),
+  };
 
   AcBrand get currentBrand => _currentBrand;
   Map<String, RemoteData> get panasonicRemotes => _panasonicRemotes;
@@ -49,11 +58,28 @@ class RemoteRepository {
   RemoteData? get currentPanasonicRemote => _panasonicRemotes[_currentPanasonicId];
   MitsubishiRemoteData? get currentMitsubishiRemote => _mitsubishiRemotes[_currentMitsubishiId];
 
-  bool get isPowerOn => _isPowerOn;
-  AcMode get currentMode => _currentMode;
-  int get currentFan => _currentFan;
-  int get currentTemp => _currentTemp;
-  AcSwing get currentSwing => _currentSwing;
+  // Active brand's state getters
+  AcDeviceState get currentState => _deviceStates[_currentBrand]!;
+  bool get isPowerOn => currentState.isPowerOn;
+  AcMode get currentMode => currentState.mode;
+  int get currentFan => currentState.fan;
+  int get currentTemp => currentState.temp;
+  AcSwing get currentSwing => currentState.swing;
+  String get currentRoom => currentState.customRoom.isNotEmpty
+      ? currentState.customRoom
+      : _currentBrand.defaultRoomName;
+
+  AcDeviceState getStateFor(AcBrand brand) => _deviceStates[brand]!;
+  bool isPowerOnFor(AcBrand brand) => _deviceStates[brand]!.isPowerOn;
+
+  String getStatusSummaryFor(AcBrand brand) {
+    final s = _deviceStates[brand]!;
+    if (s.isPowerOn) {
+      return '● 运行中 ${s.temp}°C ${s.mode.labelZh}';
+    } else {
+      return '○ 待机关机 OFF';
+    }
+  }
 
   bool get isDiscreteModel {
     if (_currentBrand == AcBrand.mitsubishi) {
@@ -102,12 +128,29 @@ class RemoteRepository {
     _currentPanasonicId = prefs.getString(_prefSelectedPanasonic) ?? 'remote_10';
     _currentMitsubishiId = prefs.getString(_prefSelectedMitsubishi) ?? 'AC1';
 
-    _isPowerOn = prefs.getBool(_prefPower) ?? true;
-    _currentMode = AcMode.fromId(prefs.getInt(_prefMode) ?? 0);
-    _currentFan = prefs.getInt(_prefFan) ?? 0;
-    _currentTemp = prefs.getInt(_prefTemp) ?? 24;
-    final swingIdx = prefs.getInt(_prefSwing) ?? 0;
-    _currentSwing = AcSwing.values[swingIdx.clamp(0, AcSwing.values.length - 1)];
+    // Restore independent device states
+    for (final brand in AcBrand.values) {
+      final prefix = brand.id;
+      final defaultPower = brand == AcBrand.panasonic ? true : false;
+      final defaultTemp = brand == AcBrand.panasonic ? 24 : 26;
+      final defaultRoom = brand == AcBrand.panasonic ? '客厅' : '主卧';
+
+      final power = prefs.getBool('${prefix}_power') ?? defaultPower;
+      final modeId = prefs.getInt('${prefix}_mode') ?? 0;
+      final fan = prefs.getInt('${prefix}_fan') ?? 0;
+      final temp = prefs.getInt('${prefix}_temp') ?? defaultTemp;
+      final swingIdx = prefs.getInt('${prefix}_swing') ?? 0;
+      final room = prefs.getString('${prefix}_room') ?? defaultRoom;
+
+      _deviceStates[brand] = AcDeviceState(
+        isPowerOn: power,
+        mode: AcMode.fromId(modeId),
+        fan: fan,
+        temp: temp,
+        swing: AcSwing.values[swingIdx.clamp(0, AcSwing.values.length - 1)],
+        customRoom: room,
+      );
+    }
 
     // 1. Load Panasonic Database
     try {
@@ -161,48 +204,55 @@ class RemoteRepository {
   }
 
   Future<void> setPower(bool on) async {
-    _isPowerOn = on;
+    currentState.isPowerOn = on;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_prefPower, on);
+    await prefs.setBool('${_currentBrand.id}_power', on);
   }
 
   Future<void> setMode(AcMode mode) async {
-    _currentMode = mode;
+    currentState.mode = mode;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_prefMode, mode.id);
+    await prefs.setInt('${_currentBrand.id}_mode', mode.id);
   }
 
   Future<void> setFan(int fan) async {
-    _currentFan = fan;
+    currentState.fan = fan;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_prefFan, fan);
+    await prefs.setInt('${_currentBrand.id}_fan', fan);
   }
 
   Future<void> setTemp(int temp) async {
-    _currentTemp = temp.clamp(minTemp, maxTemp);
+    currentState.temp = temp.clamp(minTemp, maxTemp);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_prefTemp, _currentTemp);
+    await prefs.setInt('${_currentBrand.id}_temp', currentState.temp);
   }
 
   Future<void> setSwing(AcSwing swing) async {
-    _currentSwing = swing;
+    currentState.swing = swing;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_prefSwing, AcSwing.values.indexOf(swing));
+    await prefs.setInt('${_currentBrand.id}_swing', AcSwing.values.indexOf(swing));
+  }
+
+  Future<void> setRoomName(String room) async {
+    currentState.customRoom = room;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('${_currentBrand.id}_room', room);
   }
 
   /// Get IR Signal (Pronto Hex or Raw) for current state
   IrSignal? getCurrentIrSignal({bool? powerOverride, String? actionKey}) {
-    final effectivePower = powerOverride ?? _isPowerOn;
+    final effectivePower = powerOverride ?? isPowerOn;
+    final s = currentState;
 
     // --- PANASONIC ---
     if (_currentBrand == AcBrand.panasonic) {
       if (_currentPanasonicId == 'remote_10') {
         final pronto = PanasonicProtocol.buildProntoHex(
           power: effectivePower,
-          modeId: _currentMode.id,
-          temp: _currentTemp,
-          fanIndex: _currentFan,
-          swing: _currentSwing,
+          modeId: s.mode.id,
+          temp: s.temp,
+          fanIndex: s.fan,
+          swing: s.swing,
         );
         return IrSignal.pronto(pronto);
       }
@@ -217,9 +267,9 @@ class RemoteRepository {
         return IrSignal.pronto(remote.powerOn);
       }
 
-      int modeVal = _currentMode.id;
-      int fanVal = _currentFan;
-      int tempVal = _currentTemp;
+      int modeVal = s.mode.id;
+      int fanVal = s.fan;
+      int tempVal = s.temp;
 
       if (modeVal == AcMode.fan.id || modeVal == AcMode.dry.id) {
         tempVal = -1;
@@ -251,15 +301,14 @@ class RemoteRepository {
 
     // Discrete models: AC1, AC3
     if (mRemote.isDiscrete) {
-      // Return temp command or PowerOn
-      final tempKey = 'T_$_currentTemp';
+      final tempKey = 'T_${s.temp}';
       return mRemote.getSignal(tempKey) ?? mRemote.getSignal('PowerOn');
     }
 
     // State models: AC2, AC4 - AC21
-    final swingCode = (_currentSwing == AcSwing.auto && mRemote.hasSwing) ? 'S' : 'F';
+    final swingCode = (s.swing == AcSwing.auto && mRemote.hasSwing) ? 'S' : 'F';
     String fanCode;
-    switch (_currentFan) {
+    switch (s.fan) {
       case 0:
         fanCode = '1';
         break;
@@ -273,20 +322,20 @@ class RemoteRepository {
         fanCode = 'A';
     }
 
-    final modeCode = _currentMode == AcMode.heat ? 'H' : 'C';
-    final stateKey = '${_currentTemp}_${swingCode}_${fanCode}_$modeCode';
+    final modeCode = s.mode == AcMode.heat ? 'H' : 'C';
+    final stateKey = '${s.temp}_${swingCode}_${fanCode}_$modeCode';
 
     var signal = mRemote.getSignal(stateKey);
     if (signal != null) return signal;
 
     // Fallback: try fixed swing
     if (swingCode == 'S') {
-      signal = mRemote.getSignal('${_currentTemp}_F_${fanCode}_$modeCode');
+      signal = mRemote.getSignal('${s.temp}_F_${fanCode}_$modeCode');
       if (signal != null) return signal;
     }
 
     // Fallback: try Auto fan
-    signal = mRemote.getSignal('${_currentTemp}_F_A_$modeCode');
+    signal = mRemote.getSignal('${s.temp}_F_A_$modeCode');
     if (signal != null) return signal;
 
     // Fallback: PowerOn

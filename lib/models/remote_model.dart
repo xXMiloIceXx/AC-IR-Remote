@@ -1,14 +1,34 @@
 import 'package:flutter/material.dart';
 
 enum AcBrand {
-  panasonic('panasonic', '松下 Panasonic', Icons.ac_unit_rounded),
-  mitsubishi('mitsubishi', '三菱 Mitsubishi', Icons.air_rounded);
+  panasonic(
+    'panasonic',
+    '松下 Panasonic',
+    Icons.ac_unit_rounded,
+    Color(0xFF0D6EFD),
+    '客厅 · 松下空调',
+  ),
+  mitsubishi(
+    'mitsubishi',
+    '三菱 Mitsubishi',
+    Icons.air_rounded,
+    Color(0xFFE50914),
+    '主卧 · 三菱空调',
+  );
 
   final String id;
   final String label;
   final IconData icon;
+  final Color brandColor;
+  final String defaultRoomName;
 
-  const AcBrand(this.id, this.label, this.icon);
+  const AcBrand(
+    this.id,
+    this.label,
+    this.icon,
+    this.brandColor,
+    this.defaultRoomName,
+  );
 
   static AcBrand fromId(String id) {
     return AcBrand.values.firstWhere(
@@ -39,6 +59,17 @@ enum AcMode {
   }
 }
 
+enum AcSwing {
+  auto('自动摆风', 0xF),
+  up('上风向', 0x1),
+  mid('居中风向', 0x3),
+  down('下风向', 0x5);
+
+  final String label;
+  final int value;
+  const AcSwing(this.label, this.value);
+}
+
 enum IrSignalKind { pronto, raw }
 
 class IrSignal {
@@ -60,6 +91,36 @@ class IrSignal {
     this.pattern,
   })  : kind = IrSignalKind.raw,
         prontoHex = null;
+}
+
+/// Independent state for each air conditioner / brand remote
+class AcDeviceState {
+  bool isPowerOn;
+  AcMode mode;
+  int fan;
+  int temp;
+  AcSwing swing;
+  String customRoom;
+
+  AcDeviceState({
+    required this.isPowerOn,
+    required this.mode,
+    required this.fan,
+    required this.temp,
+    required this.swing,
+    this.customRoom = '',
+  });
+
+  AcDeviceState clone() {
+    return AcDeviceState(
+      isPowerOn: isPowerOn,
+      mode: mode,
+      fan: fan,
+      temp: temp,
+      swing: swing,
+      customRoom: customRoom,
+    );
+  }
 }
 
 class RemoteData {
