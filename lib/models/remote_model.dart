@@ -59,7 +59,7 @@ class RemoteData {
 
   static String _formatDisplayName(String id) {
     final numStr = id.replaceAll(RegExp(r'[^0-9]'), '');
-    return 'Panasonic 型号 #$numStr';
+    return '松下 Panasonic #$numStr';
   }
 
   /// Look up IR Pronto Hex string for given state

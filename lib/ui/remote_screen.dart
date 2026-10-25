@@ -166,9 +166,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             SizedBox(height: 12),
-            Text('• 针对松下（Panasonic）全系空调红外协议深度解码。'),
-            Text('• 内置 10 款松下遥控型号预存编码（默认型号 #10）。'),
-            Text('• 直接调用 Android 原生 ConsumerIrManager 硬件红外发射。'),
+            Text('• 当前已完整支持：松下（Panasonic）全系空调（默认型号 #10）。'),
+            Text('• 扩展架构：通用协议引擎，后续将持续加入三菱（Mitsubishi）、大金（Daikin）等品牌离线码库。'),
+            Text('• 硬件驱动：直接调用 Android 原生 ConsumerIrManager 红外发射。'),
             SizedBox(height: 12),
             Text(
               '开源协议：MIT\n支持机型：小米、红米、Realme、OPPO、Vivo 等自带红外发射孔的 Android 手机。',
@@ -197,7 +197,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
         elevation: 0,
         backgroundColor: Colors.transparent,
         title: const Text(
-          'Panasonic 空调遥控',
+          'AC Remote',
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [

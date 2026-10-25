@@ -1,11 +1,11 @@
-# ❄️ Panasonic AC IR Remote (松下空调红外遥控器)
+# ❄️ AC Remote (万能空调红外遥控器)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Flutter](https://img.shields.io/badge/Flutter-3.27+-blue.svg)](https://flutter.dev)
 [![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://developer.android.com)
 [![No Ads](https://img.shields.io/badge/Ads-0%25%20Pure-brightgreen.svg)]()
 
-> **打造属于自己的纯净遥控器 —— 零广告、零内购、零网络权限、秒速发射。**
+> **打造属于自己的纯净万能遥控器 —— 零广告、零内购、零网络权限、秒速发射。**
 
 ---
 
@@ -13,7 +13,9 @@
 
 市场上很多空调遥控 App 充斥着**烦人的开屏广告、弹窗诱导订阅、付费墙以及滥用的隐私权限**。
 
-本项目通过对官方松下空调遥控 App 进行深入协议逆向与解码，完整还原了**松下全系列空调的红外发射协议（Pronto Hex 原生脉冲时序）**，并使用 Flutter + 原生 Android `ConsumerIrManager` 打造了一款轻巧、极简、无任何广告的开源空调遥控器。
+本项目旨在构建一个完全自主可控、极简高效的万能空调遥控开源工具（**AC Remote**）：
+- **当前版本**：深度解码并完整内嵌松下（Panasonic）全系 10 款遥控器的原生脉冲码库（默认型号 #10）。
+- **通用架构扩展**：后续将持续接入三菱（Mitsubishi）、大金（Daikin）、格力等更多品牌的离线红外协议，打造纯粹好用的本地万能空调遥控器。
 
 ---
 
@@ -21,10 +23,10 @@
 
 - 🚫 **绝对纯净**：0 广告、0 追踪 SDK、不索取网络权限（`INTERNET` 权限甚至都不需要）。
 - 📡 **硬件原生驱动**：直接调用 Android 底层 `ConsumerIrManager`，毫秒级响应，与实体遥控器体验无异。
-- 🎯 **型号 10 完美适配**：深度还原松下 Remote #10 的完整功能（支持制冷、制热、送风、除湿 4 种模式，4 档风速与 16°C~30°C 精准控温）。
-- 🔄 **全系兼容支持**：内置收录了松下全部 10 款遥控型号的完整红外码库，支持一键无缝切换。
+- 🎯 **多品牌/型号通用架构**：首批深度还原松下全系列遥控（默认型号 #10，支持制冷、制热、送风、除湿 4 种模式，4 档风速与 16°C~30°C 精准控温），后续持续拓展三菱等品牌。
 - 📱 **拟真 LCD 界面**：高仿实体遥控器液晶屏，实时显示运转状态、模式徽标、风速档位与温度，按键伴随触觉微震反馈（Haptic Feedback）。
 - ⚡ **一键快捷场景**：内置 26°C 舒适制冷、24°C 清爽制冷、22°C 温暖制热、极速除湿等常用场景。
+- 🎨 **专属质感图标**：定制科技蓝发光气流与温度液晶指示的高清 App 启动图标与 Favicon。
 
 ---
 

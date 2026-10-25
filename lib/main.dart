@@ -29,7 +29,7 @@ class PanasonicRemoteApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Panasonic 空调遥控',
+      title: 'AC Remote',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
       theme: ThemeData(
