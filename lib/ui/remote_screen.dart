@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import '../models/remote_model.dart';
 import '../services/ir_service.dart';
 import '../services/remote_repository.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../services/monetization_service.dart';
+import 'upgrade_pro_dialog.dart';
 
 class RemoteScreen extends StatefulWidget {
   final RemoteRepository repository;
@@ -58,6 +61,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
   }) async {
     HapticFeedback.lightImpact();
     _flashIrIndicator();
+    MonetizationService().showInterstitialAdIfAppropriate();
 
     final signal = overrideSignal ?? repo.getCurrentIrSignal(
       powerOverride: powerOverride,
@@ -230,6 +234,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
     if (brand == repo.currentBrand) return;
 
     HapticFeedback.mediumImpact();
+    MonetizationService().showInterstitialAdIfAppropriate(force: true);
     await repo.selectBrand(brand);
     setState(() {});
 
@@ -341,9 +346,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
       builder: (ctx) => AlertDialog(
         title: const Row(
           children: [
-            Icon(Icons.eco_rounded, color: Colors.green),
+            Icon(Icons.air_rounded, color: Colors.blueAccent),
             SizedBox(width: 8),
-            Text('关于此纯净遥控器'),
+            Text('关于空调遥控器'),
           ],
         ),
         content: const Column(
@@ -351,24 +356,30 @@ class _RemoteScreenState extends State<RemoteScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '🌿 零广告 · 零网络请求 · 专注本地红外',
+              '❄️ 专业空调红外控制 · 硬件直驱',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             SizedBox(height: 12),
             Text('• 独立空调状态管理：松下与三菱遥控器状态完全独立记忆，互不干扰。'),
-            Text('• 直观状态辨识：顶部品牌卡片与 LCD 屏均实时显示各台空调的开/关状态与温度。'),
+            Text('• 直观状态辨识：顶部品牌卡片与 LCD 屏实时显示各台空调的开/关状态与温度。'),
             Text('• 支持多品牌：松下 (Panasonic) 10款型号、三菱 (Mitsubishi) 21款型号。'),
-            Text('• 松下深度协议：型号 #10 支持全模式、风向扫风与完整温度控制。'),
-            Text('• 三菱离线数据库：支持 AC1 至 AC21 全系状态与独立指令发射。'),
-            Text('• 硬件直驱：直接调用 Android 底层 ConsumerIrManager 原生发射。'),
+            Text('• 深度协议：支持制冷、制热、除湿、送风、风速调节、自动扫风与定时。'),
+            Text('• 硬件直驱：直接调用 Android 底层 ConsumerIrManager 原生发射红外脉冲。'),
             SizedBox(height: 12),
             Text(
-              '开源协议：MIT\n支持机型：小米、红米、Realme、OPPO、Vivo 等自带红外发射孔的 Android 手机。',
+              '支持机型：小米、红米、Realme、OPPO、Vivo 等自带红外发射孔的 Android 手机。',
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ],
         ),
         actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              UpgradeProDialog.show(context);
+            },
+            child: const Text('Pro / 去广告', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold)),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('我知道了'),
@@ -417,6 +428,20 @@ class _RemoteScreenState extends State<RemoteScreen> {
             onPressed: _showInfoDialog,
             tooltip: '关于与开源说明',
           ),
+          ListenableBuilder(
+            listenable: MonetizationService(),
+            builder: (context, _) {
+              final isPro = MonetizationService().isPro;
+              return IconButton(
+                icon: Icon(
+                  Icons.workspace_premium_rounded,
+                  color: isPro ? Colors.amber : Colors.blueAccent,
+                ),
+                onPressed: () => UpgradeProDialog.show(context),
+                tooltip: isPro ? 'Pro 终身尊享版 (去广告)' : '升级 Pro 终身版 / 去除广告',
+              );
+            },
+          ),
         ],
       ),
       body: SafeArea(
@@ -446,7 +471,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
               // 6. Clean footer
               Text(
-                '纯净开源 · 零广告 · 零隐私收集',
+                '空调红外遥控器 · 支持松下/三菱系列',
                 style: TextStyle(
                   fontSize: 12,
                   color: isDark ? Colors.white38 : Colors.black38,
@@ -457,6 +482,27 @@ class _RemoteScreenState extends State<RemoteScreen> {
             ],
           ),
         ),
+      ),
+      bottomNavigationBar: ListenableBuilder(
+        listenable: MonetizationService(),
+        builder: (context, _) {
+          final monetization = MonetizationService();
+          if (monetization.isPro ||
+              !monetization.isBannerLoaded ||
+              monetization.bannerAd == null) {
+            return const SizedBox.shrink();
+          }
+          return SafeArea(
+            top: false,
+            child: Container(
+              color: isDark ? const Color(0xFF1E222B) : Colors.white,
+              width: monetization.bannerAd!.size.width.toDouble(),
+              height: monetization.bannerAd!.size.height.toDouble(),
+              alignment: Alignment.center,
+              child: AdWidget(ad: monetization.bannerAd!),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1187,3 +1233,4 @@ class _RemoteScreenState extends State<RemoteScreen> {
     );
   }
 }
+

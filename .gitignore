@@ -1,46 +1,108 @@
-# Miscellaneous
+# -------------------------------------------------------------------------
+# Dart & Flutter .gitignore
+# References:
+# https://github.com/github/gitignore/blob/main/Dart.gitignore
+# https://github.com/flutter/flutter/blob/master/.gitignore
+# -------------------------------------------------------------------------
+
+# Files and directories created by pub / Dart toolchain
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+packages/
+
+# Build artifacts & outputs
+build/
+/build/
+**/doc/api/
+
+# Generated web & compiled files
+*.dart.js
+*.info.json
+*.js
+*.js_
+*.js.deps
+*.js.map
+
+# Flutter plugin & build trackers
+.flutter-plugins
+.flutter-plugins-dependencies
+lib/generated_plugin_registrant.dart
+
+# Symbolication & Obfuscation
+app.*.symbols
+app.*.map.json
+
+# -------------------------------------------------------------------------
+# Android Specific & Signing Credentials (DO NOT COMMIT SECRETS)
+# -------------------------------------------------------------------------
+.gradle/
+**/android/.gradle/
+**/android/captures/
+**/android/local.properties
+**/android/app/debug
+**/android/app/profile
+**/android/app/release
+
+# Keystores & Signing credentials
+*.jks
+*.keystore
+key.properties
+
+# -------------------------------------------------------------------------
+# iOS / macOS Specific
+# -------------------------------------------------------------------------
+**/ios/Flutter/.last_build_id
+**/ios/Flutter/App.framework
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/app.flx
+**/ios/Flutter/app.zip
+**/ios/Flutter/flutter_assets/
+**/ios/Flutter/flutter_export_environment.sh
+**/ios/Runner/GeneratedPluginRegistrant.*
+**/ios/ServiceDefinitions.json
+**/ios/**/Pods/
+**/ios/**/.symlinks/
+**/ios/**/DerivedData/
+**/ios/**/xcuserdata/
+
+# Desktop Ephemeral
+**/windows/flutter/ephemeral/
+**/linux/flutter/ephemeral/
+**/macos/Flutter/ephemeral/
+
+# -------------------------------------------------------------------------
+# IDEs & Editors
+# -------------------------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.sublime-project
+*.sublime-workspace
+
+# -------------------------------------------------------------------------
+# Miscellaneous & OS generated files
+# -------------------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
 *.class
 *.log
 *.pyc
-*.swp
-.DS_Store
 .atom/
 .build/
 .buildlog/
 .history
 .svn/
-.swiftpm/
 migrate_working_dir/
-
-# IntelliJ related
-*.iml
-*.ipr
-*.iws
-.idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
-.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-/build/
-
-# Symbolication related
-app.*.symbols
-
-# Obfuscation related
-app.*.map.json
-
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
 devtools_options.yaml

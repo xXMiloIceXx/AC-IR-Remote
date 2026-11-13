@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/remote_repository.dart';
+import 'services/monetization_service.dart';
 import 'ui/remote_screen.dart';
 
 void main() async {
@@ -17,6 +18,9 @@ void main() async {
 
   final repository = RemoteRepository();
   await repository.init();
+
+  // 初始化广告与 Google Play 结算服务
+  await MonetizationService().init();
 
   runApp(PanasonicRemoteApp(repository: repository));
 }
