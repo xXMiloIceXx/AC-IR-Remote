@@ -23,15 +23,16 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
 
   Future<void> _handleBuy() async {
     setState(() => _isProcessing = true);
-    final success = await _monetization.buyLifetimeProduct();
+    final errorMsg = await _monetization.buyLifetimeProduct();
     if (!mounted) return;
     setState(() => _isProcessing = false);
 
-    if (!success) {
+    if (errorMsg != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('无法连接至 Google Play 结算服务，请确保已登录 Google 账号或稍后再试。'),
+        SnackBar(
+          content: Text(errorMsg),
           backgroundColor: Colors.redAccent,
+          duration: const Duration(seconds: 4),
         ),
       );
     }
@@ -54,7 +55,8 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('未找到与当前 Google 账号关联的有效终身购买凭证。'),
+          content: Text('当前 Google 账号名下暂无已购记录。如果您是第一次购买，请点击上方的「立即升级」按钮。'),
+          duration: Duration(seconds: 4),
         ),
       );
     }
@@ -245,6 +247,34 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
                     ),
                   ),
                 ],
+                const SizedBox(height: 10),
+                Center(
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.grey,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    ),
+                    icon: const Icon(Icons.developer_mode_rounded, size: 15),
+                    label: Text(
+                      isPro ? '🛠️ 开发者测试：恢复为免费带广告版' : '🛠️ 开发者测试：一键激活 Pro 终身无广告',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final nextState = !isPro;
+                      await _monetization.setDevTestProStatus(nextState);
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(nextState
+                              ? '🎉 开发者测试：已激活 Pro 终身版（已去除全部广告）！'
+                              : '🔄 开发者测试：已重置为免费版（广告已恢复）。'),
+                          backgroundColor: nextState ? Colors.green : Colors.blueGrey,
+                          duration: const Duration(seconds: 3),
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ],
             ),
           ),

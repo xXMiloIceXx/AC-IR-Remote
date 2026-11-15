@@ -212,21 +212,29 @@ class MonetizationService extends ChangeNotifier {
   }
 
   /// 购买终身买断配套（调用 Google Play 官方结账底座）
-  Future<bool> buyLifetimeProduct() async {
+  /// 返回 null 表示成功发起购买请求，返回字符串表示具体的失败原因
+  Future<String?> buyLifetimeProduct() async {
     if (!_isAvailable) {
-      return false;
+      return 'Google Play 商店服务未就绪，请确保手机已安装 Google Play 商店并已登录 Google 账号。';
     }
 
     if (_lifetimeProduct == null) {
       await _loadProducts();
       if (_lifetimeProduct == null) {
-        return false;
+        return 'Google Play 尚未同步商品 "$kLifetimeProductId"。请确认已在 Google Play 控制台的「应用内商品」中创建并激活此商品（新创建商品通常需等待 15-30 分钟同步）。';
       }
     }
 
-    final purchaseParam = PurchaseParam(productDetails: _lifetimeProduct!);
-    // 官方非消耗型终身买断商品，购买后永久绑定当前 Google 账号
-    return await _iap.buyNonConsumable(purchaseParam: purchaseParam);
+    try {
+      final purchaseParam = PurchaseParam(productDetails: _lifetimeProduct!);
+      final success = await _iap.buyNonConsumable(purchaseParam: purchaseParam);
+      if (!success) {
+        return '发起 Google Play 购买请求失败，请稍后再试。';
+      }
+      return null;
+    } catch (e) {
+      return '调起 Google 支付面板失败: $e';
+    }
   }
 
   /// 恢复购买（换机/重装时，向 Google 伺服器同步已购买权益）
@@ -281,5 +289,14 @@ class MonetizationService extends ChangeNotifier {
     }
 
     notifyListeners();
+  }
+
+  /// 开发者本地快速测试通道（用于在 Google Play 审核等待期快速验证 Pro 效果）
+  Future<void> setDevTestProStatus(bool pro) async {
+    await _setProStatus(pro);
+    if (!pro) {
+      loadBannerAd();
+      loadInterstitialAd();
+    }
   }
 }
