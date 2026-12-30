@@ -1,62 +1,62 @@
 import 'dart:convert';
+import 'dart:isolate';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/remote_model.dart';
-import 'panasonic_protocol.dart';
+import 'protocols/ac_ir_encoder.dart';
+import 'protocols/protocol_registry.dart';
 
 class RemoteRepository {
   static const String _prefSelectedBrand = 'selected_brand_id';
-  static const String _prefSelectedPanasonic = 'selected_panasonic_id';
-  static const String _prefSelectedMitsubishi = 'selected_mitsubishi_id';
 
   AcBrand _currentBrand = AcBrand.panasonic;
-  final Map<String, RemoteData> _panasonicRemotes = {};
-  final Map<String, MitsubishiRemoteData> _mitsubishiRemotes = {};
-
-  String _currentPanasonicId = 'remote_10';
-  String _currentMitsubishiId = 'AC1';
-
-  // Independent device states for each brand
-  final Map<AcBrand, AcDeviceState> _deviceStates = {
-    AcBrand.panasonic: AcDeviceState(
-      isPowerOn: true,
-      mode: AcMode.cool,
-      fan: 0,
-      temp: 24,
-      swing: AcSwing.auto,
-      customRoom: '客厅',
-    ),
-    AcBrand.mitsubishi: AcDeviceState(
-      isPowerOn: false,
-      mode: AcMode.cool,
-      fan: 0,
-      temp: 26,
-      swing: AcSwing.auto,
-      customRoom: '主卧',
-    ),
-  };
+  final Map<String, RemoteData> _panasonicFallbackRemotes = {};
+  final Map<AcBrand, String> _selectedRemoteIds = {};
+  final Map<AcBrand, AcDeviceState> _deviceStates = {};
 
   AcBrand get currentBrand => _currentBrand;
-  Map<String, RemoteData> get panasonicRemotes => _panasonicRemotes;
-  Map<String, MitsubishiRemoteData> get mitsubishiRemotes => _mitsubishiRemotes;
 
-  String get currentRemoteId => _currentBrand == AcBrand.panasonic
-      ? _currentPanasonicId
-      : _currentMitsubishiId;
+  Map<String, RemoteData> get panasonicRemotes =>
+      Map.unmodifiable(_panasonicFallbackRemotes);
 
-  String get currentModelDisplayName {
-    if (_currentBrand == AcBrand.panasonic) {
-      final r = _panasonicRemotes[_currentPanasonicId];
-      final isTen = _currentPanasonicId == 'remote_10';
-      return '${r?.displayName ?? _currentPanasonicId}${isTen ? ' ★ (完整支持)' : ''}';
-    } else {
-      final r = _mitsubishiRemotes[_currentMitsubishiId];
-      return r?.displayName ?? _currentMitsubishiId;
-    }
+  String get currentRemoteId {
+    return _selectedRemoteIds[_currentBrand] ??
+        ProtocolRegistry.defaultIdForBrand(_currentBrand);
   }
 
-  RemoteData? get currentPanasonicRemote => _panasonicRemotes[_currentPanasonicId];
-  MitsubishiRemoteData? get currentMitsubishiRemote => _mitsubishiRemotes[_currentMitsubishiId];
+  AcIrEncoder? get currentEncoder => ProtocolRegistry.getById(currentRemoteId);
+
+  RemoteData? get currentPanasonicRemote =>
+      _currentBrand == AcBrand.panasonic
+          ? _panasonicFallbackRemotes[currentRemoteId]
+          : null;
+
+  List<({String id, String displayName})> getModelsForBrand(AcBrand brand) {
+    final models = <({String id, String displayName})>[
+      for (final encoder in ProtocolRegistry.encodersForBrand(brand))
+        (id: encoder.id, displayName: encoder.displayName),
+    ];
+
+    if (brand == AcBrand.panasonic) {
+      for (final entry in _panasonicFallbackRemotes.entries) {
+        if (models.any((m) => m.id == entry.key)) continue;
+        models.add((
+          id: entry.key,
+          displayName: '${entry.value.displayName} (静态库)',
+        ));
+      }
+    }
+
+    return models;
+  }
+
+  String get currentModelDisplayName {
+    final encoder = currentEncoder;
+    if (encoder != null) return encoder.displayName;
+    final fallback = _panasonicFallbackRemotes[currentRemoteId];
+    return fallback?.displayName ?? currentRemoteId;
+  }
 
   // Active brand's state getters
   AcDeviceState get currentState => _deviceStates[_currentBrand]!;
@@ -72,75 +72,84 @@ class RemoteRepository {
   AcDeviceState getStateFor(AcBrand brand) => _deviceStates[brand]!;
   bool isPowerOnFor(AcBrand brand) => _deviceStates[brand]!.isPowerOn;
 
-  String getStatusSummaryFor(AcBrand brand) {
-    final s = _deviceStates[brand]!;
-    if (s.isPowerOn) {
-      return '● 运行中 ${s.temp}°C ${s.mode.labelZh}';
-    } else {
-      return '○ 待机关机 OFF';
-    }
-  }
+  List<AcMode> get supportedModes =>
+      currentEncoder?.supportedModes ?? AcMode.values;
 
-  bool get isDiscreteModel {
-    if (_currentBrand == AcBrand.mitsubishi) {
-      return currentMitsubishiRemote?.isDiscrete ?? false;
-    }
-    return false;
-  }
+  bool get supportsTempInFanMode =>
+      currentEncoder?.supportsTempInFanMode ?? false;
+
+  List<AcSwing> get supportedSwings =>
+      currentEncoder?.supportedSwings ?? const [AcSwing.auto, AcSwing.mid];
+
+  int get minTemp => currentEncoder?.minTemp ?? 16;
 
   int get maxTemp {
-    if (_currentBrand == AcBrand.panasonic) {
-      return currentPanasonicRemote?.maxTemp ?? 30;
-    } else {
-      return currentMitsubishiRemote?.tempRange.lastOrNull ?? 30;
-    }
-  }
-
-  int get minTemp {
-    if (_currentBrand == AcBrand.mitsubishi) {
-      return currentMitsubishiRemote?.tempRange.firstOrNull ?? 16;
-    }
-    return 16;
+    final encoder = currentEncoder;
+    if (encoder != null) return encoder.maxTemp;
+    return currentPanasonicRemote?.maxTemp ?? 30;
   }
 
   bool get supportsSwing {
-    if (_currentBrand == AcBrand.panasonic) {
-      return _currentPanasonicId == 'remote_10';
-    } else {
-      return currentMitsubishiRemote?.hasSwing ?? false;
-    }
+    final encoder = currentEncoder;
+    if (encoder != null) return encoder.supportsSwing;
+    return false;
   }
 
   int get availableFanCount {
-    if (_currentBrand == AcBrand.panasonic) {
-      return _currentPanasonicId == 'remote_10' ? 4 : (currentPanasonicRemote?.fanSpeeds ?? 3);
-    } else {
-      if (isDiscreteModel) return 4;
-      final fans = currentMitsubishiRemote?.fans ?? ['1', '2', '3', 'A'];
-      return fans.length;
-    }
+    final encoder = currentEncoder;
+    if (encoder != null) return encoder.availableFanCount;
+    return currentPanasonicRemote?.fanSpeeds ?? 3;
   }
+
+  String _prefKeyForBrand(AcBrand brand) => 'selected_${brand.id}_id';
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     final brandId = prefs.getString(_prefSelectedBrand) ?? 'panasonic';
     _currentBrand = AcBrand.fromId(brandId);
-    _currentPanasonicId = prefs.getString(_prefSelectedPanasonic) ?? 'remote_10';
-    _currentMitsubishiId = prefs.getString(_prefSelectedMitsubishi) ?? 'AC1';
 
-    // Restore independent device states
+    // Load Panasonic fallback JSON (cleaned: remote_1 & remote_4 removed)
+    try {
+      final jsonStr = await rootBundle.loadString('assets/all_remotes.json');
+      final decoded = kIsWeb
+          ? json.decode(jsonStr)
+          : await Isolate.run(() => json.decode(jsonStr));
+      if (decoded is Map<String, dynamic>) {
+        decoded.forEach((id, content) {
+          if (content is Map<String, dynamic>) {
+            _panasonicFallbackRemotes[id] = RemoteData.fromJson(id, content);
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('[RemoteRepository] Failed to load assets/all_remotes.json: $e');
+    }
+
+    // Initialize selected remote ID & independent device state per brand
     for (final brand in AcBrand.values) {
+      final defaultId = ProtocolRegistry.defaultIdForBrand(brand);
+      final savedId = prefs.getString(_prefKeyForBrand(brand));
+      final validModels = getModelsForBrand(brand).map((m) => m.id).toSet();
+      _selectedRemoteIds[brand] =
+          (savedId != null && validModels.contains(savedId)) ? savedId : defaultId;
+
+      final encoder = ProtocolRegistry.getById(_selectedRemoteIds[brand]!);
+      final brandMin = encoder?.minTemp ?? 16;
+      final brandMax = encoder?.maxTemp ?? 30;
+      final maxFanIndex = ((encoder?.availableFanCount ?? 3) - 1).clamp(0, 10);
+
       final prefix = brand.id;
-      final defaultPower = brand == AcBrand.panasonic ? true : false;
-      final defaultTemp = brand == AcBrand.panasonic ? 24 : 26;
-      final defaultRoom = brand == AcBrand.panasonic ? '客厅' : '主卧';
+      final defaultPower = brand == AcBrand.panasonic;
+      final defaultTemp = 24.clamp(brandMin, brandMax);
 
       final power = prefs.getBool('${prefix}_power') ?? defaultPower;
       final modeId = prefs.getInt('${prefix}_mode') ?? 0;
-      final fan = prefs.getInt('${prefix}_fan') ?? 0;
-      final temp = prefs.getInt('${prefix}_temp') ?? defaultTemp;
+      final fan = (prefs.getInt('${prefix}_fan') ?? 0).clamp(0, maxFanIndex);
+      final temp = (prefs.getInt('${prefix}_temp') ?? defaultTemp)
+          .clamp(brandMin, brandMax);
       final swingIdx = prefs.getInt('${prefix}_swing') ?? 0;
-      final room = prefs.getString('${prefix}_room') ?? defaultRoom;
+      // Leave uncustomized room empty so UI can resolve localized AppStrings.defaultRoom(brand)
+      final room = prefs.getString('${prefix}_room') ?? '';
 
       _deviceStates[brand] = AcDeviceState(
         isPowerOn: power,
@@ -151,35 +160,6 @@ class RemoteRepository {
         customRoom: room,
       );
     }
-
-    // 1. Load Panasonic Database
-    try {
-      final jsonStr = await rootBundle.loadString('assets/all_remotes.json');
-      final Map<String, dynamic> data = json.decode(jsonStr) as Map<String, dynamic>;
-      data.forEach((id, content) {
-        if (content is Map<String, dynamic>) {
-          _panasonicRemotes[id] = RemoteData.fromJson(id, content);
-        }
-      });
-    } catch (_) {}
-
-    // 2. Load Mitsubishi Database
-    try {
-      final jsonStr = await rootBundle.loadString('assets/mitsubishi_remotes.json');
-      final Map<String, dynamic> data = json.decode(jsonStr) as Map<String, dynamic>;
-      data.forEach((id, content) {
-        if (content is Map<String, dynamic>) {
-          _mitsubishiRemotes[id] = MitsubishiRemoteData.fromJson(id, content);
-        }
-      });
-    } catch (_) {}
-
-    if (!_panasonicRemotes.containsKey(_currentPanasonicId)) {
-      _currentPanasonicId = _panasonicRemotes.keys.firstOrNull ?? 'remote_10';
-    }
-    if (!_mitsubishiRemotes.containsKey(_currentMitsubishiId)) {
-      _currentMitsubishiId = _mitsubishiRemotes.keys.firstOrNull ?? 'AC1';
-    }
   }
 
   Future<void> selectBrand(AcBrand brand) async {
@@ -189,18 +169,18 @@ class RemoteRepository {
   }
 
   Future<void> selectRemote(String remoteId) async {
+    final validModels = getModelsForBrand(_currentBrand).map((m) => m.id).toSet();
+    if (!validModels.contains(remoteId)) return;
+
+    _selectedRemoteIds[_currentBrand] = remoteId;
+    currentState.temp = currentState.temp.clamp(minTemp, maxTemp);
+    final maxFanIndex = (availableFanCount - 1).clamp(0, 10);
+    currentState.fan = currentState.fan.clamp(0, maxFanIndex);
+
     final prefs = await SharedPreferences.getInstance();
-    if (_currentBrand == AcBrand.panasonic) {
-      if (_panasonicRemotes.containsKey(remoteId)) {
-        _currentPanasonicId = remoteId;
-        await prefs.setString(_prefSelectedPanasonic, remoteId);
-      }
-    } else {
-      if (_mitsubishiRemotes.containsKey(remoteId)) {
-        _currentMitsubishiId = remoteId;
-        await prefs.setString(_prefSelectedMitsubishi, remoteId);
-      }
-    }
+    await prefs.setString(_prefKeyForBrand(_currentBrand), remoteId);
+    await prefs.setInt('${_currentBrand.id}_temp', currentState.temp);
+    await prefs.setInt('${_currentBrand.id}_fan', currentState.fan);
   }
 
   Future<void> setPower(bool on) async {
@@ -216,9 +196,10 @@ class RemoteRepository {
   }
 
   Future<void> setFan(int fan) async {
-    currentState.fan = fan;
+    final maxFanIndex = (availableFanCount - 1).clamp(0, 10);
+    currentState.fan = fan.clamp(0, maxFanIndex);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('${_currentBrand.id}_fan', fan);
+    await prefs.setInt('${_currentBrand.id}_fan', currentState.fan);
   }
 
   Future<void> setTemp(int temp) async {
@@ -239,121 +220,53 @@ class RemoteRepository {
     await prefs.setString('${_currentBrand.id}_room', room);
   }
 
-  /// Get IR Signal (Pronto Hex or Raw) for current state
-  IrSignal? getCurrentIrSignal({bool? powerOverride, String? actionKey}) {
-    final effectivePower = powerOverride ?? isPowerOn;
-    final s = currentState;
-
-    // --- PANASONIC ---
-    if (_currentBrand == AcBrand.panasonic) {
-      if (_currentPanasonicId == 'remote_10') {
-        final pronto = PanasonicProtocol.buildProntoHex(
-          power: effectivePower,
-          modeId: s.mode.id,
-          temp: s.temp,
-          fanIndex: s.fan,
-          swing: s.swing,
-        );
-        return IrSignal.pronto(pronto);
-      }
-
-      final remote = currentPanasonicRemote;
-      if (remote == null) return null;
-
-      if (!effectivePower) {
-        return IrSignal.pronto(remote.powerOff);
-      }
-      if (powerOverride == true && remote.powerOn.isNotEmpty) {
-        return IrSignal.pronto(remote.powerOn);
-      }
-
-      int modeVal = s.mode.id;
-      int fanVal = s.fan;
-      int tempVal = s.temp;
-
-      if (modeVal == AcMode.fan.id || modeVal == AcMode.dry.id) {
-        tempVal = -1;
-      }
-
-      String? code = remote.getIrCode(mode: modeVal, fan: fanVal, temp: tempVal);
-      code ??= remote.getIrCode(mode: modeVal, fan: -1, temp: tempVal) ??
-            remote.getIrCode(mode: modeVal, fan: 0, temp: tempVal);
-
-      return code != null ? IrSignal.pronto(code) : null;
+  /// Build an IR signal for any registered encoder or Panasonic fallback ID.
+  IrSignal? getSignalForRemote(
+    String remoteId,
+    AcDeviceState state, {
+    bool? powerOverride,
+  }) {
+    final encoder = ProtocolRegistry.getById(remoteId);
+    if (encoder != null) {
+      return encoder.encode(state, powerOverride: powerOverride);
     }
 
-    // --- MITSUBISHI ---
-    final mRemote = currentMitsubishiRemote;
-    if (mRemote == null) return null;
+    // Panasonic static JSON fallback
+    final remote = _panasonicFallbackRemotes[remoteId];
+    if (remote == null) return null;
 
-    if (actionKey != null) {
-      return mRemote.getSignal(actionKey);
-    }
-
+    final effectivePower = powerOverride ?? state.isPowerOn;
     if (!effectivePower) {
-      return mRemote.getSignal('PowerOff');
+      return remote.powerOff.isNotEmpty
+          ? IrSignal.pronto(remote.powerOff)
+          : null;
+    }
+    if (powerOverride == true && remote.powerOn.isNotEmpty) {
+      return IrSignal.pronto(remote.powerOn);
     }
 
-    // If turning on with explicit power button press
-    if (powerOverride == true && mRemote.commands.containsKey('PowerOn')) {
-      return mRemote.getSignal('PowerOn');
+    int tempVal = state.temp;
+    if (state.mode == AcMode.fan || state.mode == AcMode.dry) {
+      tempVal = -1;
     }
 
-    // Discrete models: AC1, AC3
-    if (mRemote.isDiscrete) {
-      final tempKey = 'T_${s.temp}';
-      return mRemote.getSignal(tempKey) ?? mRemote.getSignal('PowerOn');
-    }
+    String? code = remote.getIrCode(
+      mode: state.mode.id,
+      fan: state.fan,
+      temp: tempVal,
+    );
+    code ??= remote.getIrCode(mode: state.mode.id, fan: -1, temp: tempVal) ??
+        remote.getIrCode(mode: state.mode.id, fan: 0, temp: tempVal);
 
-    // State models: AC2, AC4 - AC21
-    final swingCode = (s.swing == AcSwing.auto && mRemote.hasSwing) ? 'S' : 'F';
-    String fanCode;
-    switch (s.fan) {
-      case 0:
-        fanCode = '1';
-        break;
-      case 1:
-        fanCode = '2';
-        break;
-      case 2:
-        fanCode = mRemote.fans.contains('3') ? '3' : '2';
-        break;
-      default:
-        fanCode = 'A';
-    }
-
-    final modeCode = s.mode == AcMode.heat ? 'H' : 'C';
-    final stateKey = '${s.temp}_${swingCode}_${fanCode}_$modeCode';
-
-    var signal = mRemote.getSignal(stateKey);
-    if (signal != null) return signal;
-
-    // Fallback: try fixed swing
-    if (swingCode == 'S') {
-      signal = mRemote.getSignal('${s.temp}_F_${fanCode}_$modeCode');
-      if (signal != null) return signal;
-    }
-
-    // Fallback: try Auto fan
-    signal = mRemote.getSignal('${s.temp}_F_A_$modeCode');
-    if (signal != null) return signal;
-
-    // Fallback: PowerOn
-    return mRemote.getSignal('PowerOn');
+    return code != null ? IrSignal.pronto(code) : null;
   }
 
-  /// Get discrete action command signal for discrete models (AC1, AC3)
-  IrSignal? getDiscreteFanSignal(int fanIndex) {
-    if (_currentBrand != AcBrand.mitsubishi) return null;
-    final mRemote = currentMitsubishiRemote;
-    if (mRemote == null) return null;
-
-    final key = switch (fanIndex) {
-      0 => 'FAN_LOW',
-      1 => 'FAN_MED',
-      2 => 'FAN_HIGH',
-      _ => 'FAN_AUTO',
-    };
-    return mRemote.getSignal(key);
+  /// Get IR Signal (Pronto Hex or Raw) for current brand/model/state.
+  IrSignal? getCurrentIrSignal({bool? powerOverride}) {
+    return getSignalForRemote(
+      currentRemoteId,
+      currentState,
+      powerOverride: powerOverride,
+    );
   }
 }

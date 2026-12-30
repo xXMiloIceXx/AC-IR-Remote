@@ -12,6 +12,9 @@ class MonetizationService extends ChangeNotifier {
   MonetizationService._internal();
 
   // ==================== 配置常量 ====================
+  /// Phase 1 广告总开关：AdMob 验证通过并填入正式 App ID / 广告单元 ID 后，改为 true 即可恢复广告。
+  static const bool kAdsEnabled = false;
+
   /// Google Play 内购商品 ID (需在 Google Play Console 建立「非消耗型商品」)
   static const String kLifetimeProductId = 'ac_remote_lifetime_pro';
 
@@ -42,6 +45,7 @@ class MonetizationService extends ChangeNotifier {
   bool _isAvailable = false;
   ProductDetails? _lifetimeProduct;
   bool _isLoadingProduct = false;
+  Completer<bool>? _restoreCompleter;
 
   // 广告相关
   BannerAd? _bannerAd;
@@ -65,29 +69,36 @@ class MonetizationService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _isPro = prefs.getBool('is_pro_user') ?? false;
 
-    // 2. 初始化 Google Mobile Ads
+    // 2. 初始化 Google Mobile Ads（受 kAdsEnabled 总开关控制）
+    if (kAdsEnabled) {
+      try {
+        await MobileAds.instance.initialize();
+      } catch (e) {
+        debugPrint('[Monetization] MobileAds init error: $e');
+      }
+    }
+
+    // 3. 初始化 In-App Purchase 监听（隔离异常，避免 Play 服务故障阻塞启动）
     try {
-      await MobileAds.instance.initialize();
+      _isAvailable = await _iap.isAvailable();
+      if (_isAvailable) {
+        final purchaseUpdated = _iap.purchaseStream;
+        _subscription = purchaseUpdated.listen(
+          _onPurchaseUpdate,
+          onDone: () => _subscription?.cancel(),
+          onError: (error) => debugPrint('[Monetization] Purchase stream error: $error'),
+        );
+        // 启动时自动从 Google Play 检索商品详情并静默恢复已购买权益
+        await _loadProducts();
+        await _restorePurchasesSilently();
+      }
     } catch (e) {
-      debugPrint('[Monetization] MobileAds init error: $e');
+      debugPrint('[Monetization] IAP init error: $e');
+      _isAvailable = false;
     }
 
-    // 3. 初始化 In-App Purchase 监听
-    _isAvailable = await _iap.isAvailable();
-    if (_isAvailable) {
-      final purchaseUpdated = _iap.purchaseStream;
-      _subscription = purchaseUpdated.listen(
-        _onPurchaseUpdate,
-        onDone: () => _subscription?.cancel(),
-        onError: (error) => debugPrint('[Monetization] Purchase stream error: $error'),
-      );
-      // 启动时自动从 Google Play 检索商品详情并静默恢复已购买权益
-      await _loadProducts();
-      await _restorePurchasesSilently();
-    }
-
-    // 4. 如果非 Pro 用户，预先加载广告
-    if (!_isPro) {
+    // 4. 如果启用广告且非 Pro 用户，预先加载广告
+    if (kAdsEnabled && !_isPro) {
       loadBannerAd();
       loadInterstitialAd();
     }
@@ -105,7 +116,7 @@ class MonetizationService extends ChangeNotifier {
 
   // ==================== 广告管理 ====================
   void loadBannerAd() {
-    if (_isPro) return;
+    if (!kAdsEnabled || _isPro) return;
     _bannerAd?.dispose();
     _isBannerLoaded = false;
 
@@ -130,7 +141,7 @@ class MonetizationService extends ChangeNotifier {
   }
 
   void loadInterstitialAd() {
-    if (_isPro || _isInterstitialLoading) return;
+    if (!kAdsEnabled || _isPro || _isInterstitialLoading) return;
     _isInterstitialLoading = true;
 
     InterstitialAd.load(
@@ -164,7 +175,7 @@ class MonetizationService extends ChangeNotifier {
 
   /// 适度展示插页广告（带冷却保护与动作计数，Pro 用户绝不展示）
   void showInterstitialAdIfAppropriate({bool force = false}) {
-    if (_isPro) return;
+    if (!kAdsEnabled || _isPro) return;
 
     _actionClickCount++;
     final now = DateTime.now();
@@ -237,10 +248,33 @@ class MonetizationService extends ChangeNotifier {
     }
   }
 
-  /// 恢复购买（换机/重装时，向 Google 伺服器同步已购买权益）
-  Future<void> restorePurchases() async {
-    if (_isAvailable) {
+  /// 恢复购买（换机/重装时，向 Google 服务器同步已购买权益）
+  /// 等待 purchaseStream 异步回传结果（带超时兜底），避免调用方立即读取到过期的 isPro。
+  Future<bool> restorePurchases({
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    if (!_isAvailable) return _isPro;
+
+    if (_isPro) {
       await _iap.restorePurchases();
+      return true;
+    }
+
+    final completer = Completer<bool>();
+    _restoreCompleter = completer;
+    try {
+      await _iap.restorePurchases();
+      return await completer.future.timeout(
+        timeout,
+        onTimeout: () => _isPro,
+      );
+    } catch (e) {
+      debugPrint('[Monetization] Restore purchases error: $e');
+      return _isPro;
+    } finally {
+      if (identical(_restoreCompleter, completer)) {
+        _restoreCompleter = null;
+      }
     }
   }
 
@@ -254,21 +288,35 @@ class MonetizationService extends ChangeNotifier {
     }
   }
 
-  void _onPurchaseUpdate(List<PurchaseDetails> purchaseDetailsList) {
-    for (var purchase in purchaseDetailsList) {
+  Future<void> _onPurchaseUpdate(List<PurchaseDetails> purchaseDetailsList) async {
+    for (final purchase in purchaseDetailsList) {
       if (purchase.status == PurchaseStatus.pending) {
         // 正在处理付款中
-      } else {
-        if (purchase.status == PurchaseStatus.error) {
-          debugPrint('[Monetization] Purchase error: ${purchase.error}');
-        } else if (purchase.status == PurchaseStatus.purchased ||
-            purchase.status == PurchaseStatus.restored) {
-          if (purchase.productID == kLifetimeProductId) {
-            _setProStatus(true);
+        continue;
+      }
+
+      if (purchase.status == PurchaseStatus.error) {
+        debugPrint('[Monetization] Purchase error: ${purchase.error}');
+        final completer = _restoreCompleter;
+        if (completer != null && !completer.isCompleted) {
+          completer.complete(_isPro);
+        }
+      } else if (purchase.status == PurchaseStatus.purchased ||
+          purchase.status == PurchaseStatus.restored) {
+        if (purchase.productID == kLifetimeProductId) {
+          await _setProStatus(true);
+          final completer = _restoreCompleter;
+          if (completer != null && !completer.isCompleted) {
+            completer.complete(true);
           }
         }
-        if (purchase.pendingCompletePurchase) {
-          _iap.completePurchase(purchase);
+      }
+
+      if (purchase.pendingCompletePurchase) {
+        try {
+          await _iap.completePurchase(purchase);
+        } catch (e) {
+          debugPrint('[Monetization] completePurchase error: $e');
         }
       }
     }
@@ -294,7 +342,7 @@ class MonetizationService extends ChangeNotifier {
   /// 开发者本地快速测试通道（用于在 Google Play 审核等待期快速验证 Pro 效果）
   Future<void> setDevTestProStatus(bool pro) async {
     await _setProStatus(pro);
-    if (!pro) {
+    if (kAdsEnabled && !pro) {
       loadBannerAd();
       loadInterstitialAd();
     }

@@ -8,12 +8,75 @@ enum AcBrand {
     Color(0xFF0D6EFD),
     '客厅 · 松下空调',
   ),
+  daikin(
+    'daikin',
+    '大金 Daikin',
+    Icons.wind_power_rounded,
+    Color(0xFF0097E6),
+    '客厅 · 大金空调',
+  ),
   mitsubishi(
     'mitsubishi',
     '三菱 Mitsubishi',
     Icons.air_rounded,
     Color(0xFFE50914),
     '主卧 · 三菱空调',
+  ),
+  midea(
+    'midea',
+    '美的 Midea',
+    Icons.waves_rounded,
+    Color(0xFF00A8FF),
+    '卧室 · 美的空调',
+  ),
+  gree(
+    'gree',
+    '格力 Gree',
+    Icons.ac_unit_rounded,
+    Color(0xFF0066CC),
+    '客厅 · 格力空调',
+  ),
+  lg(
+    'lg',
+    'LG 空调',
+    Icons.mode_fan_off_rounded,
+    Color(0xFFA50034),
+    '次卧 · LG 空调',
+  ),
+  haier(
+    'haier',
+    '海尔 Haier',
+    Icons.air_rounded,
+    Color(0xFF005AAA),
+    '书房 · 海尔空调',
+  ),
+  samsung(
+    'samsung',
+    '三星 Samsung',
+    Icons.severe_cold_rounded,
+    Color(0xFF1428A0),
+    '主卧 · 三星空调',
+  ),
+  sharp(
+    'sharp',
+    '夏普 Sharp',
+    Icons.bolt_rounded,
+    Color(0xFFE60012),
+    '次卧 · 夏普空调',
+  ),
+  hitachi(
+    'hitachi',
+    '日立 Hitachi',
+    Icons.ac_unit_rounded,
+    Color(0xFFD91E18),
+    '书房 · 日立空调',
+  ),
+  tcl(
+    'tcl',
+    'TCL 空调',
+    Icons.thermostat_rounded,
+    Color(0xFFE31937),
+    '卧室 · TCL 空调',
   );
 
   final String id;
@@ -176,53 +239,5 @@ class RemoteData {
     // Exact key format: "${mode}_${fan}_${temp}"
     final key = '${mode}_${fan}_$temp';
     return codes[key];
-  }
-}
-
-class MitsubishiRemoteData {
-  final String id;
-  final String displayName;
-  final bool isDiscrete;
-  final List<int> tempRange;
-  final List<String> modes;
-  final List<String> fans;
-  final bool hasSwing;
-  final Map<String, List<dynamic>> commands;
-
-  MitsubishiRemoteData({
-    required this.id,
-    required this.displayName,
-    required this.isDiscrete,
-    required this.tempRange,
-    required this.modes,
-    required this.fans,
-    required this.hasSwing,
-    required this.commands,
-  });
-
-  factory MitsubishiRemoteData.fromJson(String id, Map<String, dynamic> json) {
-    final Map<String, dynamic> rawCmds = json['commands'] as Map<String, dynamic>? ?? {};
-    final Map<String, List<dynamic>> commands = rawCmds.map(
-      (k, v) => MapEntry(k, v is List ? v : [38000, v.toString()]),
-    );
-
-    return MitsubishiRemoteData(
-      id: id,
-      displayName: json['displayName'] as String? ?? '三菱 Mitsubishi $id',
-      isDiscrete: json['isDiscrete'] as bool? ?? false,
-      tempRange: (json['tempRange'] as List<dynamic>?)?.map((e) => e as int).toList() ?? [16, 30],
-      modes: (json['modes'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? ['C', 'H'],
-      fans: (json['fans'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? ['1', '2', '3', 'A'],
-      hasSwing: json['hasSwing'] as bool? ?? true,
-      commands: commands,
-    );
-  }
-
-  IrSignal? getSignal(String key) {
-    final cmd = commands[key];
-    if (cmd == null || cmd.length < 2) return null;
-    final freq = cmd[0] is int ? cmd[0] as int : int.tryParse(cmd[0].toString()) ?? 38000;
-    final mf = cmd[1].toString();
-    return IrSignal.raw(frequency: freq, mainframe: mf);
   }
 }

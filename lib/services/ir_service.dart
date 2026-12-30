@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../models/remote_model.dart';
 
 class IrService {
-  static const MethodChannel _channel = MethodChannel('com.xxjsxx.panasonic/ir');
+  static const MethodChannel _channel = MethodChannel('com.xxjsxx.acremote/ir');
 
   /// Check if the Android device has an infrared emitter.
   static Future<bool> hasIrEmitter() async {
@@ -9,8 +11,25 @@ class IrService {
       final bool? result = await _channel.invokeMethod<bool>('hasIrEmitter');
       return result ?? false;
     } catch (e) {
+      debugPrint('[IrService] hasIrEmitter error: $e');
       return false;
     }
+  }
+
+  /// Transmit an [IrSignal] (dispatches Pronto Hex or raw timing pattern).
+  static Future<bool> transmit(IrSignal signal) async {
+    if (signal.kind == IrSignalKind.pronto) {
+      final hex = signal.prontoHex;
+      if (hex == null || hex.isEmpty) {
+        throw Exception('Pronto Hex code is empty');
+      }
+      return transmitPronto(hex);
+    }
+    return transmitRaw(
+      frequency: signal.frequency,
+      mainframe: signal.mainframe,
+      pattern: signal.pattern,
+    );
   }
 
   /// Transmit a Pronto Hex string.

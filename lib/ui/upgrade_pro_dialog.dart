@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../l10n/app_localizations.dart';
 import '../services/monetization_service.dart';
 
 class UpgradeProDialog extends StatefulWidget {
@@ -40,23 +42,24 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
 
   Future<void> _handleRestore() async {
     setState(() => _isProcessing = true);
-    await _monetization.restorePurchases();
+    final restored = await _monetization.restorePurchases();
     if (!mounted) return;
     setState(() => _isProcessing = false);
 
-    if (_monetization.isPro) {
+    final s = AppLocaleController.instance.strings;
+    if (restored || _monetization.isPro) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('🎉 成功恢复 Google Play 终身 Pro 配套！'),
+        SnackBar(
+          content: Text(s.tr('pro_restore_ok')),
           backgroundColor: Colors.green,
         ),
       );
       Navigator.pop(context);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('当前 Google 账号名下暂无已购记录。如果您是第一次购买，请点击上方的「立即升级」按钮。'),
-          duration: Duration(seconds: 4),
+        SnackBar(
+          content: Text(s.tr('pro_restore_empty')),
+          duration: const Duration(seconds: 4),
         ),
       );
     }
@@ -72,7 +75,8 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
       builder: (context, _) {
         final isPro = _monetization.isPro;
         final product = _monetization.lifetimeProduct;
-        final priceString = product?.price ?? '永久终身配套';
+        final s = AppLocaleController.instance.strings;
+        final priceString = product?.price ?? s.tr('pro_buy_default_price');
 
         return Container(
           decoration: BoxDecoration(
@@ -136,7 +140,7 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
                 // 标题
                 Center(
                   child: Text(
-                    isPro ? '您已尊享 Pro 终身版' : '升级至 Pro 终身买断版',
+                    isPro ? s.tr('pro_title_active') : s.tr('pro_title_upgrade'),
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.bold,
                       fontSize: 22,
@@ -146,9 +150,7 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
                 const SizedBox(height: 6),
                 Center(
                   child: Text(
-                    isPro
-                        ? '已永久绑定您的 Google Play 账号 · 免除所有广告'
-                        : '一次付费 · 终身使用 · 彻底告别广告干扰',
+                    isPro ? s.tr('pro_sub_active') : s.tr('pro_sub_upgrade'),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: Colors.grey,
                       fontSize: 13,
@@ -161,22 +163,22 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
                 _buildPerkItem(
                   icon: Icons.block_rounded,
                   color: Colors.redAccent,
-                  title: '永久移除所有广告',
-                  subtitle: '彻底清除底部横幅与插页广告，界面纯净如一',
+                  title: s.tr('pro_perk1_title'),
+                  subtitle: s.tr('pro_perk1_sub'),
                 ),
                 const SizedBox(height: 12),
                 _buildPerkItem(
                   icon: Icons.bolt_rounded,
                   color: Colors.amber,
-                  title: '零干扰毫秒级红外发射',
-                  subtitle: '开关机、调温、风速、扫风，顺滑无缝响应',
+                  title: s.tr('pro_perk2_title'),
+                  subtitle: s.tr('pro_perk2_sub'),
                 ),
                 const SizedBox(height: 12),
                 _buildPerkItem(
                   icon: Icons.cloud_done_rounded,
                   color: Colors.blueAccent,
-                  title: '终身绑定 Google Play 账号',
-                  subtitle: '换新机、重装应用只需点击恢复，永久自动生效',
+                  title: s.tr('pro_perk3_title'),
+                  subtitle: s.tr('pro_perk3_sub'),
                 ),
                 const SizedBox(height: 24),
 
@@ -205,11 +207,14 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
                             children: [
                               const Icon(Icons.shopping_bag_rounded, size: 20),
                               const SizedBox(width: 8),
-                              Text(
-                                '购买终身配套 ($priceString)',
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
+                              Flexible(
+                                child: Text(
+                                  s.tr('pro_buy_btn', {'price': priceString}),
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             ],
@@ -220,7 +225,7 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
                   // 恢复购买
                   TextButton(
                     onPressed: _isProcessing ? null : _handleRestore,
-                    child: const Text('已购买过？点此恢复 Google 账号权益'),
+                    child: Text(s.tr('pro_restore_btn')),
                   ),
                 ] else ...[
                   // 已经是 Pro 状态
@@ -231,50 +236,55 @@ class _UpgradeProDialogState extends State<UpgradeProDialog> {
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(color: Colors.green.withAlpha(80)),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.check_circle_rounded, color: Colors.green, size: 22),
-                        SizedBox(width: 8),
-                        Text(
-                          '所有 Pro 功能及去广告已终身激活',
-                          style: TextStyle(
-                            color: Colors.green,
-                            fontWeight: FontWeight.bold,
+                        const Icon(Icons.check_circle_rounded, color: Colors.green, size: 22),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            s.tr('pro_active_banner'),
+                            style: const TextStyle(
+                              color: Colors.green,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
                 ],
-                const SizedBox(height: 10),
-                Center(
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.grey,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                if (kDebugMode) ...[
+                  const SizedBox(height: 10),
+                  Center(
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.grey,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      ),
+                      icon: const Icon(Icons.developer_mode_rounded, size: 15),
+                      label: Text(
+                        isPro ? s.tr('pro_dev_reset') : s.tr('pro_dev_enable'),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        final nextState = !isPro;
+                        await _monetization.setDevTestProStatus(nextState);
+                        if (!mounted) return;
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(nextState
+                                ? s.tr('pro_dev_enabled_msg')
+                                : s.tr('pro_dev_reset_msg')),
+                            backgroundColor: nextState ? Colors.green : Colors.blueGrey,
+                            duration: const Duration(seconds: 3),
+                          ),
+                        );
+                      },
                     ),
-                    icon: const Icon(Icons.developer_mode_rounded, size: 15),
-                    label: Text(
-                      isPro ? '🛠️ 开发者测试：恢复为免费带广告版' : '🛠️ 开发者测试：一键激活 Pro 终身无广告',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    onPressed: () async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      final nextState = !isPro;
-                      await _monetization.setDevTestProStatus(nextState);
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Text(nextState
-                              ? '🎉 开发者测试：已激活 Pro 终身版（已去除全部广告）！'
-                              : '🔄 开发者测试：已重置为免费版（广告已恢复）。'),
-                          backgroundColor: nextState ? Colors.green : Colors.blueGrey,
-                          duration: const Duration(seconds: 3),
-                        ),
-                      );
-                    },
                   ),
-                ),
+                ],
               ],
             ),
           ),

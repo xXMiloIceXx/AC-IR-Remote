@@ -3,6 +3,7 @@ plugins {
     id "kotlin-android"
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id "dev.flutter.flutter-gradle-plugin"
+    id "com.github.triplet.play"
 }
 
 def keystoreProperties = new Properties()
@@ -12,7 +13,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.xxjsxx.panasonic.panasonic_ir_remote"
+    namespace = "com.xxjsxx.acremote"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -26,7 +27,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.xxjsxx.panasonic.panasonic_ir_remote"
+        applicationId = "com.xxjsxx.acremote"
         minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -50,6 +51,16 @@ android {
             }
         }
     }
+}
+
+play {
+    def playKeyFile = System.getenv("PLAY_STORE_KEY_FILE")
+    if (playKeyFile != null && !playKeyFile.trim().isEmpty()) {
+        serviceAccountCredentials.set(file(playKeyFile))
+    }
+    track.set("internal")
+    releaseStatus.set(com.github.triplet.gradle.androidpublisher.ReleaseStatus.DRAFT)
+    defaultToAppBundles.set(true)
 }
 
 flutter {

@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../l10n/app_localizations.dart';
 import '../models/remote_model.dart';
 import '../services/ir_service.dart';
-import '../services/remote_repository.dart';
-import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../services/monetization_service.dart';
+import '../services/remote_repository.dart';
+import 'auto_match_dialog.dart';
+import 'brand_picker_sheet.dart';
 import 'upgrade_pro_dialog.dart';
 
 class RemoteScreen extends StatefulWidget {
@@ -23,11 +26,18 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Timer? _transmitTimer;
 
   RemoteRepository get repo => widget.repository;
+  AppStrings get s => AppLocaleController.instance.strings;
 
   @override
   void initState() {
     super.initState();
     _checkIrHardware();
+  }
+
+  @override
+  void dispose() {
+    _transmitTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _checkIrHardware() async {
@@ -55,25 +65,23 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
   Future<void> _sendCurrentIr({
     IrSignal? overrideSignal,
-    String? actionName,
-    String? actionKey,
     bool? powerOverride,
   }) async {
     HapticFeedback.lightImpact();
     _flashIrIndicator();
     MonetizationService().showInterstitialAdIfAppropriate();
 
-    final signal = overrideSignal ?? repo.getCurrentIrSignal(
-      powerOverride: powerOverride,
-      actionKey: actionKey,
-    );
+    final signal = overrideSignal ??
+        repo.getCurrentIrSignal(
+          powerOverride: powerOverride,
+        );
 
     if (signal == null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('未找到当前状态对应的红外编码'),
-            duration: Duration(seconds: 1),
+          SnackBar(
+            content: Text(s.tr('ir_code_missing')),
+            duration: const Duration(seconds: 1),
           ),
         );
       }
@@ -81,23 +89,12 @@ class _RemoteScreenState extends State<RemoteScreen> {
     }
 
     try {
-      if (signal.kind == IrSignalKind.pronto) {
-        if (signal.prontoHex == null || signal.prontoHex!.isEmpty) {
-          throw Exception('Pronto Hex 编码为空');
-        }
-        await IrService.transmitPronto(signal.prontoHex!);
-      } else {
-        await IrService.transmitRaw(
-          frequency: signal.frequency,
-          mainframe: signal.mainframe,
-          pattern: signal.pattern,
-        );
-      }
+      await IrService.transmit(signal);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('红外发射失败: $e'),
+            content: Text(s.tr('ir_send_failed', {'error': '$e'})),
             backgroundColor: Colors.redAccent,
             duration: const Duration(seconds: 2),
           ),
@@ -109,21 +106,19 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Future<void> _togglePower() async {
     final newPower = !repo.isPowerOn;
     await repo.setPower(newPower);
-    await _sendCurrentIr(
-      powerOverride: newPower,
-      actionName: newPower ? '开机' : '关机',
-    );
+    await _sendCurrentIr(powerOverride: newPower);
+    if (!mounted) return;
     setState(() {});
   }
 
   Future<void> _changeTemp(int delta) async {
     if (!repo.isPowerOn) return;
 
-    if (repo.currentMode == AcMode.fan && repo.currentBrand == AcBrand.panasonic) {
+    if (repo.currentMode == AcMode.fan && !repo.supportsTempInFanMode) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('送风模式仅吹风，无压缩机温控'),
-          duration: Duration(milliseconds: 800),
+        SnackBar(
+          content: Text(s.tr('fan_no_temp')),
+          duration: const Duration(milliseconds: 800),
         ),
       );
       return;
@@ -133,31 +128,22 @@ class _RemoteScreenState extends State<RemoteScreen> {
     if (newTemp < repo.minTemp || newTemp > repo.maxTemp) return;
 
     await repo.setTemp(newTemp);
+    if (!mounted) return;
     setState(() {});
-    await _sendCurrentIr(actionName: '设定温度 $newTemp°C');
+    await _sendCurrentIr();
   }
 
   Future<void> _cycleMode() async {
     if (!repo.isPowerOn) return;
 
-    List<AcMode> availableModes;
-    if (repo.currentBrand == AcBrand.mitsubishi) {
-      final mRemote = repo.currentMitsubishiRemote;
-      if (mRemote != null && !mRemote.modes.contains('H') && mRemote.modes.contains('C')) {
-        availableModes = [AcMode.cool];
-      } else {
-        availableModes = [AcMode.cool, AcMode.heat];
-      }
-    } else {
-      availableModes = AcMode.values;
-    }
-
+    final availableModes = repo.supportedModes;
     final currentIndex = availableModes.indexOf(repo.currentMode);
     final nextMode = availableModes[(currentIndex + 1) % availableModes.length];
 
     await repo.setMode(nextMode);
+    if (!mounted) return;
     setState(() {});
-    await _sendCurrentIr(actionName: '切换模式 ${nextMode.labelZh}');
+    await _sendCurrentIr();
   }
 
   Future<void> _cycleFan() async {
@@ -167,14 +153,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
     final nextFan = (repo.currentFan + 1) % maxFans;
 
     await repo.setFan(nextFan);
+    if (!mounted) return;
     setState(() {});
-
-    if (repo.isDiscreteModel) {
-      final sig = repo.getDiscreteFanSignal(nextFan);
-      await _sendCurrentIr(overrideSignal: sig, actionName: '风速档位 ${_getFanLabel(nextFan)}');
-    } else {
-      await _sendCurrentIr(actionName: '风速档位 ${_getFanLabel(nextFan)}');
-    }
+    await _sendCurrentIr();
   }
 
   Future<void> _cycleSwing() async {
@@ -182,41 +163,34 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
     if (!repo.supportsSwing) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('当前型号不支持扫风控制'),
-          duration: Duration(milliseconds: 800),
+        SnackBar(
+          content: Text(s.tr('swing_unsupported')),
+          duration: const Duration(milliseconds: 800),
         ),
       );
       return;
     }
 
-    if (repo.currentBrand == AcBrand.mitsubishi) {
-      // Toggle between Auto Swing and Fixed
-      final nextSwing = repo.currentSwing == AcSwing.auto ? AcSwing.mid : AcSwing.auto;
-      await repo.setSwing(nextSwing);
-      setState(() {});
-      await _sendCurrentIr(actionName: nextSwing == AcSwing.auto ? '扫风 开启' : '扫风 固定');
-    } else {
-      final swings = AcSwing.values;
-      final currentIndex = swings.indexOf(repo.currentSwing);
-      final nextSwing = swings[(currentIndex + 1) % swings.length];
-      await repo.setSwing(nextSwing);
-      setState(() {});
-      await _sendCurrentIr(actionName: '扇叶风向 ${nextSwing.label}');
-    }
-  }
-
-  String _getFanLabel(int fan) {
-    if (fan == 3) return '自动 Auto';
-    return '${fan + 1}档';
+    final swings = repo.supportedSwings;
+    final currentIndex = swings.indexOf(repo.currentSwing);
+    final nextSwing = swings[(currentIndex + 1) % swings.length];
+    await repo.setSwing(nextSwing);
+    if (!mounted) return;
+    setState(() {});
+    await _sendCurrentIr();
   }
 
   String _getSwingLabel() {
-    if (!repo.supportsSwing) return '固定';
-    if (repo.currentBrand == AcBrand.mitsubishi) {
-      return repo.currentSwing == AcSwing.auto ? '扫风 开' : '固定 关';
+    if (!repo.supportsSwing) return s.tr('swing_fixed');
+    if (repo.supportedSwings.length > 2) {
+      return s.swingLabel(repo.currentSwing);
     }
-    return repo.currentSwing.label;
+    return repo.currentSwing == AcSwing.auto ? s.tr('swing_on') : s.tr('swing_off');
+  }
+
+  String _displayRoom(AcBrand brand) {
+    final custom = repo.getStateFor(brand).customRoom;
+    return custom.isNotEmpty ? custom : s.defaultRoom(brand);
   }
 
   Future<void> _applyPreset(AcMode mode, int temp, int fan) async {
@@ -226,22 +200,37 @@ class _RemoteScreenState extends State<RemoteScreen> {
     await repo.setMode(mode);
     await repo.setTemp(temp);
     await repo.setFan(fan);
+    if (!mounted) return;
     setState(() {});
-    await _sendCurrentIr(actionName: '快捷场景设定');
+    await _sendCurrentIr();
   }
 
-  void _switchBrand(AcBrand brand) async {
+  Future<void> _openBrandPicker() async {
+    final picked = await BrandPickerSheet.show(
+      context,
+      repository: repo,
+    );
+    if (picked != null && picked != repo.currentBrand) {
+      await _switchBrand(picked);
+    }
+  }
+
+  Future<void> _switchBrand(AcBrand brand) async {
     if (brand == repo.currentBrand) return;
 
     HapticFeedback.mediumImpact();
     MonetizationService().showInterstitialAdIfAppropriate(force: true);
     await repo.selectBrand(brand);
+    if (!mounted) return;
     setState(() {});
 
     final state = repo.currentState;
     final statusText = state.isPowerOn
-        ? '已开机 · ${state.temp}°C · ${state.mode.labelZh}'
-        : '待机关机中';
+        ? s.tr('status_on_detail', {
+            'temp': '${state.temp}',
+            'mode': s.modeLabel(state.mode),
+          })
+        : s.tr('status_off_detail');
 
     if (mounted) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -253,7 +242,11 @@ class _RemoteScreenState extends State<RemoteScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  '已切换至：${brand.label}（${repo.currentRoom}）\n状态：$statusText',
+                  s.tr('switched_brand', {
+                    'brand': s.brandName(brand),
+                    'room': _displayRoom(brand),
+                    'status': statusText,
+                  }),
                   style: const TextStyle(fontSize: 13, height: 1.3),
                 ),
               ),
@@ -268,107 +261,120 @@ class _RemoteScreenState extends State<RemoteScreen> {
     }
   }
 
-  void _showRoomEditDialog() {
-    final controller = TextEditingController(text: repo.currentRoom);
-    final quickRooms = ['客厅', '主卧', '次卧', '书房', '儿童房', '办公室'];
+  Future<void> _showRoomEditDialog() async {
+    final controller = TextEditingController(text: _displayRoom(repo.currentBrand));
+    final quickRooms = s.quickRooms;
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(Icons.edit_location_alt_rounded, color: repo.currentBrand.brandColor),
-            const SizedBox(width: 8),
-            Text('设置【${repo.currentBrand.label}】位置'),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '为本台空调自定义房间名称，方便直观辨认：',
-              style: TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLength: 12,
-              decoration: const InputDecoration(
-                labelText: '房间/空调别名',
-                border: OutlineInputBorder(),
-                isDense: true,
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.edit_location_alt_rounded, color: repo.currentBrand.brandColor),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  s.tr('room_dialog_title', {'brand': s.brandShortName(repo.currentBrand)}),
+                  style: const TextStyle(fontSize: 17),
+                ),
               ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                s.tr('room_dialog_desc'),
+                style: const TextStyle(fontSize: 13, color: Colors.grey),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                maxLength: 16,
+                decoration: InputDecoration(
+                  labelText: s.tr('room_field_label'),
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                s.tr('room_quick_label'),
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: quickRooms.map((room) {
+                  return ActionChip(
+                    label: Text(room, style: const TextStyle(fontSize: 12)),
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      controller.text = room;
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(s.tr('cancel')),
             ),
-            const SizedBox(height: 8),
-            const Text('常用标签：', style: TextStyle(fontSize: 12, color: Colors.grey)),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: quickRooms.map((room) {
-                return ActionChip(
-                  label: Text(room, style: const TextStyle(fontSize: 12)),
-                  padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () {
-                    controller.text = room;
-                  },
-                );
-              }).toList(),
+            FilledButton(
+              onPressed: () async {
+                final newName = controller.text.trim();
+                if (newName.isNotEmpty) {
+                  await repo.setRoomName(newName);
+                  if (!mounted) return;
+                  setState(() {});
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: Text(s.tr('save')),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final newName = controller.text.trim();
-              if (newName.isNotEmpty) {
-                await repo.setRoomName(newName);
-                setState(() {});
-              }
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      controller.dispose();
+    }
   }
 
   void _showInfoDialog() {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.air_rounded, color: Colors.blueAccent),
-            SizedBox(width: 8),
-            Text('关于空调遥控器'),
+            const Icon(Icons.air_rounded, color: Colors.blueAccent),
+            const SizedBox(width: 8),
+            Expanded(child: Text(s.tr('info_title'))),
           ],
         ),
-        content: const Column(
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '❄️ 专业空调红外控制 · 硬件直驱',
-              style: TextStyle(fontWeight: FontWeight.bold),
+              s.tr('info_headline'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
-            SizedBox(height: 12),
-            Text('• 独立空调状态管理：松下与三菱遥控器状态完全独立记忆，互不干扰。'),
-            Text('• 直观状态辨识：顶部品牌卡片与 LCD 屏实时显示各台空调的开/关状态与温度。'),
-            Text('• 支持多品牌：松下 (Panasonic) 10款型号、三菱 (Mitsubishi) 21款型号。'),
-            Text('• 深度协议：支持制冷、制热、除湿、送风、风速调节、自动扫风与定时。'),
-            Text('• 硬件直驱：直接调用 Android 底层 ConsumerIrManager 原生发射红外脉冲。'),
-            SizedBox(height: 12),
+            const SizedBox(height: 12),
+            Text(s.tr('info_b1')),
+            Text(s.tr('info_b2')),
+            Text(s.tr('info_b3')),
+            Text(s.tr('info_b4')),
+            Text(s.tr('info_b5')),
+            const SizedBox(height: 12),
             Text(
-              '支持机型：小米、红米、Realme、OPPO、Vivo 等自带红外发射孔的 Android 手机。',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
+              s.tr('info_devices'),
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ],
         ),
@@ -378,11 +384,14 @@ class _RemoteScreenState extends State<RemoteScreen> {
               Navigator.pop(ctx);
               UpgradeProDialog.show(context);
             },
-            child: const Text('Pro / 去广告', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold)),
+            child: Text(
+              s.tr('info_pro_btn'),
+              style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold),
+            ),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('我知道了'),
+            child: Text(s.tr('info_ok')),
           ),
         ],
       ),
@@ -393,40 +402,89 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final currentLang = AppLocaleController.instance.language;
 
     return Scaffold(
       backgroundColor: isDark ? const Color(0xFF121418) : const Color(0xFFF3F5F9),
       appBar: AppBar(
         elevation: 0,
         backgroundColor: Colors.transparent,
-        title: const Text(
-          'AC Remote',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        title: Text(
+          s.tr('app_title'),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
         ),
         actions: [
           // Hardware status chip
           Padding(
-            padding: const EdgeInsets.only(right: 8.0),
+            padding: const EdgeInsets.only(right: 4.0),
             child: Chip(
               avatar: Icon(
                 _hasIrHardware ? Icons.check_circle : Icons.warning_amber_rounded,
                 color: _hasIrHardware ? Colors.green : Colors.orange,
-                size: 16,
+                size: 14,
               ),
               label: Text(
-                _hasIrHardware ? '红外就绪' : '未检测到红外',
-                style: const TextStyle(fontSize: 11),
+                _hasIrHardware ? s.tr('ir_ready') : s.tr('ir_missing'),
+                style: const TextStyle(fontSize: 10),
               ),
               backgroundColor: _hasIrHardware
                   ? Colors.green.withAlpha(30)
                   : Colors.orange.withAlpha(30),
               visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+            ),
+          ),
+          // Language switcher (ZH / BM / EN)
+          PopupMenuButton<AppLanguage>(
+            tooltip: s.tr('language_tooltip'),
+            initialValue: currentLang,
+            onSelected: (lang) => AppLocaleController.instance.setLanguage(lang),
+            itemBuilder: (context) => AppLanguage.values.map((lang) {
+              final selected = lang == currentLang;
+              return PopupMenuItem<AppLanguage>(
+                value: lang,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: selected
+                          ? const Icon(Icons.check_rounded, size: 18, color: Colors.blueAccent)
+                          : null,
+                    ),
+                    Text(
+                      lang.nativeName,
+                      style: TextStyle(
+                        fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      lang.shortLabel,
+                      style: const TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.language_rounded, size: 19),
+                  const SizedBox(width: 2),
+                  Text(
+                    currentLang.shortLabel,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ],
+              ),
             ),
           ),
           IconButton(
             icon: const Icon(Icons.info_outline_rounded),
             onPressed: _showInfoDialog,
-            tooltip: '关于与开源说明',
+            tooltip: s.tr('about_tooltip'),
           ),
           ListenableBuilder(
             listenable: MonetizationService(),
@@ -438,7 +496,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
                   color: isPro ? Colors.amber : Colors.blueAccent,
                 ),
                 onPressed: () => UpgradeProDialog.show(context),
-                tooltip: isPro ? 'Pro 终身尊享版 (去广告)' : '升级 Pro 终身版 / 去除广告',
+                tooltip: isPro
+                    ? s.tr('pro_tooltip_active')
+                    : s.tr('pro_tooltip_upgrade'),
               );
             },
           ),
@@ -449,15 +509,15 @@ class _RemoteScreenState extends State<RemoteScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
           child: Column(
             children: [
-              // 1. Dual-Remote Brand Selector with live status cards
+              // 1. Searchable Brand Selector (opens vertical search list sheet)
               _buildBrandSelector(isDark),
               const SizedBox(height: 12),
 
-              // 2. Active Model Dropdown Card
+              // 2. Active Model Dropdown Card + Auto-Match button
               _buildModelSelector(isDark),
               const SizedBox(height: 16),
 
-              // 3. LCD Digital Display (with Active Remote Banner)
+              // 3. LCD Digital Display
               _buildLcdDisplay(isDark),
               const SizedBox(height: 20),
 
@@ -471,7 +531,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
               // 6. Clean footer
               Text(
-                '空调红外遥控器 · 支持松下/三菱系列',
+                s.tr('footer', {'count': '${AcBrand.values.length}'}),
                 style: TextStyle(
                   fontSize: 12,
                   color: isDark ? Colors.white38 : Colors.black38,
@@ -507,180 +567,182 @@ class _RemoteScreenState extends State<RemoteScreen> {
     );
   }
 
-  /// Two prominent remote cards showing brand, room alias, and current running status
+  /// Tappable search bar + active brand summary card opening the vertical BrandPickerSheet.
   Widget _buildBrandSelector(bool isDark) {
-    return Row(
-      children: AcBrand.values.map((brand) {
-        final isSelected = repo.currentBrand == brand;
-        final state = repo.getStateFor(brand);
-        final isBrandOn = state.isPowerOn;
-        final roomName = state.customRoom.isNotEmpty ? state.customRoom : brand.defaultRoomName;
+    final brand = repo.currentBrand;
+    final state = repo.currentState;
+    final isBrandOn = state.isPowerOn;
+    final roomName = _displayRoom(brand);
 
-        return Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4.0),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: () => _switchBrand(brand),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeInOut,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? (isDark ? const Color(0xFF222938) : Colors.white)
-                      : (isDark ? const Color(0xFF181B22) : const Color(0xFFE8ECF2)),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: isSelected
-                        ? brand.brandColor
-                        : (isDark ? Colors.white12 : Colors.black12),
-                    width: isSelected ? 2.0 : 1.0,
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E222A) : Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: brand.brandColor.withAlpha(isDark ? 90 : 60),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: brand.brandColor.withAlpha(isDark ? 40 : 20),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Search trigger bar
+          InkWell(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(17)),
+            onTap: _openBrandPicker,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF262C38) : const Color(0xFFF3F6FB),
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.search_rounded,
+                    size: 19,
+                    color: isDark ? Colors.white60 : Colors.black54,
                   ),
-                  boxShadow: isSelected
-                      ? [
-                          BoxShadow(
-                            color: brand.brandColor.withAlpha(isDark ? 80 : 40),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Top row: Brand Icon & Name
-                    Row(
-                      children: [
-                        Icon(
-                          brand.icon,
-                          size: 16,
-                          color: isSelected ? brand.brandColor : (isDark ? Colors.white54 : Colors.black54),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            brand.label.split(' ')[0], // 松下 or 三菱
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                              color: isSelected
-                                  ? (isDark ? Colors.white : Colors.black87)
-                                  : (isDark ? Colors.white60 : Colors.black54),
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (isSelected)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: brand.brandColor.withAlpha(40),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '当前控制',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                                color: brand.brandColor,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-
-                    // Room alias
-                    Text(
-                      roomName,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      s.tr('search_brand_card_hint', {
+                        'count': '${AcBrand.values.length}',
+                      }),
                       style: TextStyle(
-                        fontSize: 11,
-                        color: isDark ? Colors.white38 : Colors.black45,
+                        fontSize: 12.5,
+                        color: isDark ? Colors.white54 : Colors.black54,
                       ),
-                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-
-                    const SizedBox(height: 8),
-
-                    // Live Status Pill on the tab
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: isBrandOn
-                            ? (isDark ? Colors.green.withAlpha(45) : Colors.green.withAlpha(30))
-                            : (isDark ? Colors.white.withAlpha(12) : Colors.black.withAlpha(10)),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isBrandOn ? Colors.greenAccent : Colors.grey,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            isBrandOn ? '开机 · ${state.temp}°C' : '关机待机',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: isBrandOn
-                                  ? (isDark ? Colors.greenAccent : Colors.green[800])
-                                  : (isDark ? Colors.white38 : Colors.black45),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 20,
+                    color: isDark ? Colors.white54 : Colors.black45,
+                  ),
+                ],
               ),
             ),
           ),
-        );
-      }).toList(),
+          // Active brand summary row
+          InkWell(
+            borderRadius: const BorderRadius.vertical(bottom: Radius.circular(17)),
+            onTap: _openBrandPicker,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: brand.brandColor.withAlpha(isDark ? 50 : 26),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(brand.icon, color: brand.brandColor, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.brandName(brand),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? Colors.white : Colors.black87,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            Text(
+                              roomName,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark ? Colors.white54 : Colors.black54,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isBrandOn ? Colors.greenAccent : Colors.grey,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isBrandOn
+                                  ? s.tr('status_on_temp', {'temp': '${state.temp}'})
+                                  : s.tr('status_off'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isBrandOn
+                                    ? (isDark ? Colors.greenAccent : Colors.green[700])
+                                    : (isDark ? Colors.white38 : Colors.black45),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: brand.brandColor.withAlpha(isDark ? 45 : 22),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      s.tr('switch_label'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: brand.brandColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildModelSelector(bool isDark) {
-    final isPanasonic = repo.currentBrand == AcBrand.panasonic;
-    final items = isPanasonic
-        ? repo.panasonicRemotes.keys.map((id) {
-            final isTen = id == 'remote_10';
-            final r = repo.panasonicRemotes[id];
-            return DropdownMenuItem<String>(
-              value: id,
-              child: Text(
-                '${r?.displayName ?? id}${isTen ? ' ★ (完整支持)' : ''}',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: isTen ? FontWeight.bold : FontWeight.normal,
-                  color: isTen ? Colors.blueAccent : null,
-                ),
-              ),
-            );
-          }).toList()
-        : repo.mitsubishiRemotes.keys.map((id) {
-            final r = repo.mitsubishiRemotes[id];
-            final isDisc = r?.isDiscrete ?? false;
-            return DropdownMenuItem<String>(
-              value: id,
-              child: Text(
-                '${r?.displayName ?? id}${isDisc ? ' (独立键模式)' : ''}',
-                style: const TextStyle(fontSize: 13),
-              ),
-            );
-          }).toList();
+    final models = repo.getModelsForBrand(repo.currentBrand);
+    final items = models.map((model) {
+      final isHighlighted = model.displayName.contains('★');
+      return DropdownMenuItem<String>(
+        value: model.id,
+        child: Text(
+          model.displayName,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: isHighlighted ? FontWeight.bold : FontWeight.normal,
+            color: isHighlighted ? repo.currentBrand.brandColor : null,
+          ),
+        ),
+      );
+    }).toList();
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1E222A) : Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -694,12 +756,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
       ),
       child: Row(
         children: [
-          Icon(Icons.settings_remote_rounded, size: 20, color: repo.currentBrand.brandColor),
-          const SizedBox(width: 10),
-          const Text(
-            '遥控型号：',
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-          ),
+          Icon(Icons.settings_remote_rounded, size: 19, color: repo.currentBrand.brandColor),
+          const SizedBox(width: 8),
           Expanded(
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
@@ -707,14 +765,46 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 isExpanded: true,
                 icon: const Icon(Icons.arrow_drop_down_rounded),
                 items: items,
-                onChanged: (newId) {
+                onChanged: (newId) async {
                   if (newId != null) {
-                    setState(() {
-                      repo.selectRemote(newId);
-                    });
+                    await repo.selectRemote(newId);
+                    if (mounted) setState(() {});
                   }
                 },
               ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          FilledButton.tonalIcon(
+            onPressed: () async {
+              final matched = await AutoMatchDialog.show(
+                context,
+                repository: repo,
+              );
+              if (matched == true && mounted) {
+                setState(() {});
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      s.tr('switched_model', {'model': repo.currentModelDisplayName}),
+                    ),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              }
+            },
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: repo.currentBrand.brandColor.withAlpha(isDark ? 50 : 28),
+              foregroundColor: repo.currentBrand.brandColor,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+            label: Text(
+              s.tr('auto_match_btn'),
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
             ),
           ),
         ],
@@ -725,26 +815,19 @@ class _RemoteScreenState extends State<RemoteScreen> {
   Widget _buildLcdDisplay(bool isDark) {
     final isPowerOn = repo.isPowerOn;
     final mode = repo.currentMode;
-    final isTempDisabled = mode == AcMode.fan && repo.currentBrand == AcBrand.panasonic;
+    final isTempDisabled = mode == AcMode.fan && !repo.supportsTempInFanMode;
     final brand = repo.currentBrand;
-    final isPanasonic = brand == AcBrand.panasonic;
+    final brandTint = brand.brandColor;
 
-    // Subtle distinct LCD palettes per brand
     final gradientColors = isDark
-        ? (isPanasonic
-            ? [const Color(0xFF182230), const Color(0xFF101722)]
-            : [const Color(0xFF241C22), const Color(0xFF181216)])
-        : (isPanasonic
-            ? [const Color(0xFFE5F1EB), const Color(0xFFD6E7DE)]
-            : [const Color(0xFFECEFF5), const Color(0xFFDDE3EC)]);
+        ? [Color.lerp(const Color(0xFF141820), brandTint, 0.14)!, const Color(0xFF10131A)]
+        : [Color.lerp(const Color(0xFFF0F4F8), brandTint, 0.08)!, const Color(0xFFE3E9F0)];
 
     final borderColor = isDark
-        ? (isPanasonic ? const Color(0xFF2C394A) : const Color(0xFF4A2A35))
-        : (isPanasonic ? const Color(0xFFC4DCD0) : const Color(0xFFD0D7E5));
+        ? Color.lerp(const Color(0xFF2B3342), brandTint, 0.35)!
+        : Color.lerp(const Color(0xFFC8D3E0), brandTint, 0.30)!;
 
-    final digitColor = isDark
-        ? (isPanasonic ? const Color(0xFFC8E6C9) : const Color(0xFFECEFF4))
-        : (isPanasonic ? const Color(0xFF1B3B2B) : const Color(0xFF1F2937));
+    final digitColor = isDark ? const Color(0xFFE8F5E9) : const Color(0xFF1B2E2B);
 
     return Container(
       width: double.infinity,
@@ -771,7 +854,6 @@ class _RemoteScreenState extends State<RemoteScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Active Aircon Badge
               InkWell(
                 borderRadius: BorderRadius.circular(20),
                 onTap: _showRoomEditDialog,
@@ -791,7 +873,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
                       Icon(brand.icon, size: 14, color: brand.brandColor),
                       const SizedBox(width: 5),
                       Text(
-                        '${brand.label.split(' ')[0]} · ${repo.currentRoom}',
+                        '${s.brandShortName(brand)} · ${_displayRoom(brand)}',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
@@ -809,11 +891,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 ),
               ),
 
-              // Right side: Power State & Transmit LED
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Power badge
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                     decoration: BoxDecoration(
@@ -835,7 +915,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          isPowerOn ? '运行中 ON' : '待关机 OFF',
+                          isPowerOn ? s.tr('lcd_on') : s.tr('lcd_off'),
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
@@ -848,8 +928,6 @@ class _RemoteScreenState extends State<RemoteScreen> {
                     ),
                   ),
                   const SizedBox(width: 6),
-
-                  // Transmit pulse LED
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 150),
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -892,7 +970,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 250),
             child: Column(
-              key: ValueKey('${brand.id}_${isPowerOn}_${repo.currentTemp}'),
+              key: ValueKey('${brand.id}_${isPowerOn}_${mode.id}_${repo.currentTemp}'),
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -928,7 +1006,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 ),
                 if (!isPowerOn)
                   Text(
-                    '当前空调已关机 · 点击下方电源键开启',
+                    s.tr('lcd_off_hint'),
                     style: TextStyle(
                       fontSize: 11,
                       color: isDark ? Colors.white38 : Colors.black38,
@@ -944,24 +1022,19 @@ class _RemoteScreenState extends State<RemoteScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              // Mode item
               _buildLcdBadge(
                 icon: _getModeIcon(mode),
-                label: isPowerOn ? mode.labelZh : '关机',
+                label: isPowerOn ? s.modeLabel(mode) : s.tr('lcd_mode_off'),
                 isDark: isDark,
               ),
-
-              // Fan level item
               _buildLcdBadge(
                 icon: Icons.air_rounded,
-                label: isPowerOn ? _getFanLabel(repo.currentFan) : '关机',
+                label: isPowerOn ? s.fanLabel(repo.currentFan) : s.tr('lcd_mode_off'),
                 isDark: isDark,
               ),
-
-              // Swing item
               _buildLcdBadge(
                 icon: Icons.swap_vert_rounded,
-                label: isPowerOn ? _getSwingLabel() : '关机',
+                label: isPowerOn ? _getSwingLabel() : s.tr('lcd_mode_off'),
                 isDark: isDark,
               ),
             ],
@@ -1016,6 +1089,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
   }
 
   Widget _buildControlPad(bool isDark) {
+    final brandShort = s.brandShortName(repo.currentBrand);
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -1031,7 +1105,6 @@ class _RemoteScreenState extends State<RemoteScreen> {
       ),
       child: Column(
         children: [
-          // Row 1: Power Button
           Center(
             child: InkWell(
               onTap: _togglePower,
@@ -1065,8 +1138,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
           const SizedBox(height: 6),
           Text(
             repo.isPowerOn
-                ? '【${repo.currentBrand.label.split(' ')[0]}】运行中 · 点击关机'
-                : '【${repo.currentBrand.label.split(' ')[0]}】待机中 · 点击开机',
+                ? s.tr('power_on_hint', {'brand': brandShort})
+                : s.tr('power_off_hint', {'brand': brandShort}),
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -1076,23 +1149,19 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
           const SizedBox(height: 22),
 
-          // Row 2: Temp + and -
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              // Temp Down
               _buildCircularButton(
                 icon: Icons.remove_rounded,
-                label: '降温 -',
+                label: s.tr('temp_down'),
                 color: Colors.blueAccent,
                 isDark: isDark,
                 onTap: () => _changeTemp(-1),
               ),
-
-              // Temp Up
               _buildCircularButton(
                 icon: Icons.add_rounded,
-                label: '升温 +',
+                label: s.tr('temp_up'),
                 color: Colors.deepOrangeAccent,
                 isDark: isDark,
                 onTap: () => _changeTemp(1),
@@ -1102,33 +1171,29 @@ class _RemoteScreenState extends State<RemoteScreen> {
 
           const SizedBox(height: 20),
 
-          // Row 3: Mode, Fan, Swing (3 Control Keys)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              // Mode Button
               _buildCircularButton(
                 icon: Icons.tune_rounded,
-                label: '模式切换',
+                label: s.tr('btn_mode'),
                 color: Colors.purpleAccent,
                 isDark: isDark,
                 onTap: _cycleMode,
               ),
-
-              // Fan Button
               _buildCircularButton(
                 icon: Icons.air_rounded,
-                label: '风速调节',
-                color: Colors.tealAccent,
+                label: s.tr('btn_fan'),
+                color: isDark ? Colors.tealAccent : Colors.teal,
                 isDark: isDark,
                 onTap: _cycleFan,
               ),
-
-              // Swing Button (扇叶摆风)
               _buildCircularButton(
                 icon: Icons.swap_vert_rounded,
-                label: '扇叶风向',
-                color: repo.supportsSwing ? Colors.cyanAccent : Colors.grey,
+                label: s.tr('btn_swing'),
+                color: repo.supportsSwing
+                    ? (isDark ? Colors.cyanAccent : Colors.cyan.shade700)
+                    : Colors.grey,
                 isDark: isDark,
                 onTap: _cycleSwing,
               ),
@@ -1181,9 +1246,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
   }
 
   Widget _buildQuickPresets(bool isDark) {
-    final isPanasonic = repo.currentBrand == AcBrand.panasonic;
-    final mRemote = repo.currentMitsubishiRemote;
-    final supportsHeat = isPanasonic || (mRemote != null && mRemote.modes.contains('H'));
+    final supportsHeat = repo.supportedModes.contains(AcMode.heat);
+    final supportsDry = repo.supportedModes.contains(AcMode.dry);
 
     return Container(
       width: double.infinity,
@@ -1196,7 +1260,7 @@ class _RemoteScreenState extends State<RemoteScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '【${repo.currentBrand.label.split(' ')[0]}】常用一键直达',
+            s.tr('presets_title', {'brand': s.brandShortName(repo.currentBrand)}),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
           ),
           const SizedBox(height: 10),
@@ -1206,24 +1270,24 @@ class _RemoteScreenState extends State<RemoteScreen> {
             children: [
               ActionChip(
                 avatar: const Icon(Icons.ac_unit, size: 14, color: Colors.blueAccent),
-                label: const Text('26°C 舒适制冷'),
+                label: Text(s.tr('preset_26_cool')),
                 onPressed: () => _applyPreset(AcMode.cool, 26, 1),
               ),
               ActionChip(
                 avatar: const Icon(Icons.ac_unit, size: 14, color: Colors.cyan),
-                label: const Text('24°C 清爽制冷'),
+                label: Text(s.tr('preset_24_cool')),
                 onPressed: () => _applyPreset(AcMode.cool, 24, 2),
               ),
               if (supportsHeat)
                 ActionChip(
                   avatar: const Icon(Icons.wb_sunny, size: 14, color: Colors.orangeAccent),
-                  label: const Text('22°C 暖房制热'),
+                  label: Text(s.tr('preset_22_heat')),
                   onPressed: () => _applyPreset(AcMode.heat, 22, 1),
                 ),
-              if (isPanasonic)
+              if (supportsDry)
                 ActionChip(
                   avatar: const Icon(Icons.water_drop, size: 14, color: Colors.teal),
-                  label: const Text('25°C 舒爽除湿'),
+                  label: Text(s.tr('preset_25_dry')),
                   onPressed: () => _applyPreset(AcMode.dry, 25, 3),
                 ),
             ],
@@ -1233,4 +1297,3 @@ class _RemoteScreenState extends State<RemoteScreen> {
     );
   }
 }
-
