@@ -1,0 +1,33 @@
+{
+  "base": "agent-rules",
+  "revision": "unknown",
+  "index": "AGENTS.md",
+  "files": {
+    ".agents/rules/00-core.md": "dfe416591fe0cece0a5918e045c6d8427607879f1b86eb7e9b8d60a56f8c6cfa",
+    ".agents/rules/01-security.md": "25b6029d0cf442049a446e2f822c55bd0a8b7e9af21c925cce6c4aba78043c8f",
+    ".agents/rules/02-axioms.md": "24f1f4d1d65ab906b12cae8eff10a948f792655e5291c9c29661b1bf4407fdcf",
+    ".agents/rules/03-iteration.md": "02aec75ad7b339bbf31a66b2a28f453d04dccb8fbbbf596b956644d08c9560fb",
+    ".agents/rules/10-change-discipline.md": "65eda6f04b49990ccf622796a3df75dc804da900561956e902ce93aba918d328",
+    ".agents/rules/11-testing.md": "54d6285760e6e9152c01647e1dce60b4ff47c65a3652a2c4252231aa14945b74",
+    ".agents/rules/12-review-debugging.md": "39c0535c9aab1c4edf81576b5f9c92cf4411e77ed61adb46040e30f861d7deb6",
+    ".agents/rules/13-performance.md": "6a3bb1461b898280ee74482e8b78e152f7b4031de619c1f41eef34f29eecf950",
+    ".agents/rules/14-error-handling.md": "e4bacbfc5f65f0291123c8c285fe209cc556d3ece76b4fd071ae0ab51b77b942",
+    ".agents/rules/15-validation.md": "a54032a86e48dd0bc365c0a53abaa5e10bba5483e312ae73d6af4275d74e150a",
+    ".agents/rules/20-pull-request.md": "7d95c875c20476f99986d5d851c7a9bd8a1bc39fd3bc9eaba46c2f4ee6981cf8",
+    ".agents/rules/21-naming.md": "dfea2e689d053003e9961737d497a02c3029ef42fbd0cca946e6da0d22e880bf",
+    ".agents/rules/90-release-checklist.md": "baf5392f6130baf1bb13a4cf171066cebae21b282dd426b3fca5c09fff7fb932",
+    ".agents/rules/angular.md": "ff36edd8a7ae2ed767c680180a96b4863a8ba11f6c08d5631da0c351a6f9525d",
+    ".agents/rules/c-cpp.md": "1632fdda8badcb4e7d8950161bee1a41e6d77dd0226a74e35552c21e1cd2c690",
+    ".agents/rules/csharp-unity.md": "b099fbd5c9950bbb4d2a2206645fad27948a5a17b875649f57bf2bd775fe9490",
+    ".agents/rules/dart-flutter.md": "c04d47161b9837b840a732927975fdef3e4a162dce323d20369294dfc34bd4fb",
+    ".agents/rules/go.md": "783566df54cbac14cd420dd9cd91b2e02eeffd2411486fdf6b94f7497f86473f",
+    ".agents/rules/java.md": "d2008d903f0b293d2592d76f0c1d41fb0bf68b5e4ff0d510747718f3d1dfbf26",
+    ".agents/rules/jupyter.md": "b4a78006438cf7c3ae5d27ecd2b0f5e5fd52c8faef3f5d6e4208d99aa19d9ce8",
+    ".agents/rules/php-laravel.md": "c42c554a052c1a3279f2e85ec902b8ac6f85c8dec191e2375ef4396c46b6a00a",
+    ".agents/rules/python.md": "1072b4f8f368373ba50ed92283d49ff330694abe6c4bc57f6f6619b14f87aa02",
+    ".agents/rules/react-native.md": "b53524b9a63b2ecfabe2ff88957cf3efb7d51358a0357e1a9a0624e57bf4b5f4",
+    ".agents/rules/vue-inertia-ts.md": "39739c63fd895dd51e2248ded32224fc3127f41dc64747cc4e628765a41b34f7",
+    ".agents/bin/rules-sync.mjs": "c8355705c9696609149c7d882aec9fd4431cea40b1a8b760b4699cf137ad9a5e",
+    ".agents/bin/check-index.mjs": "89f85ceca043aae227be225ba8cb35dc085e78eeea9ea4f84f45670cf570bc73"
+  }
+}
