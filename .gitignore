@@ -10,7 +10,8 @@
 .packages
 .pub-cache/
 .pub/
-packages/
+packages/*
+!packages/in_app_purchase_android/
 
 # Build artifacts & outputs
 build/
@@ -49,6 +50,8 @@ app.*.map.json
 *.jks
 *.keystore
 key.properties
+*play-store-key*.json
+*service-account*.json
 
 # -------------------------------------------------------------------------
 # iOS / macOS Specific
